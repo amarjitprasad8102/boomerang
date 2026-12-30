@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>com.boomerang.app</string>
+    <key>CFBundleName</key><string>Boomerang</string>
+    <key>CFBundleExecutable</key><string>Boomerang</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>CFBundleVersion</key><string>5</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key><string>in.corevia.boomerang</string>
+            <key>CFBundleURLSchemes</key><array><string>boomerang</string></array>
+        </dict>
+    </array>
+    <key>AmplifyBackendURL</key><string></string>
+    <key>AmplifyPublishableKey</key><string></string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSUIElement</key><true/>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSSpeechRecognitionUsageDescription</key><string>Boomerang transcribes Fn dictation locally and can listen for Hey Boomerang when enabled.</string>
+    <key>NSDesktopFolderUsageDescription</key><string>Boomerang saves the screenshots you ask for on your desktop.</string>
+    <key>NSMicrophoneUsageDescription</key><string>Boomerang listens for what you want it to do.</string>
+</dict>
+</plist>

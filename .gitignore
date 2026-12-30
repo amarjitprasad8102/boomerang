@@ -1,0 +1,16 @@
+.build/
+dist/
+.DS_Store
+.env
+node_modules/
+*.log
+*.dmg
+.env.*
+!.env.example
+.DS_Store
+.build/
+portal/node_modules/
+portal/dist/
+portal/tsconfig.tsbuildinfo
+portal/.env.local
+portal/.env.*.local

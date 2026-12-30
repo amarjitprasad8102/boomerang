@@ -1,0 +1,13 @@
+# Boomerang privacy
+
+During an active AI session, Boomerang sends microphone audio, sampled screen images, relevant accessibility labels, your typed requests and tool results directly to OpenAI using your API account. A screen image is sent on connection, every 10 seconds, when needed during speech and after desktop actions. Some scheduled frames can be delayed while a capture is already in progress. Screens can contain personal information. API billing and data handling follow your OpenAI account terms.
+
+Double-Escape within one second or **Stop AI and disconnect** closes the connection, cancels actions, turns off the microphone and cancels periodic capture. Requests already received by OpenAI cannot be recalled. No screenshots are uploaded while disconnected. An optional wake word uses on-device recognition; double-Escape disables listening until the user explicitly starts again.
+
+Fn dictation uses Apple's on-device Speech recognizer with no cloud fallback. Audio is not sent to OpenAI or Apple servers by this dictation implementation. A completed transcript is inserted at the focused text selection. If focus changes, the app copies the transcript to the clipboard and explains why it did not insert it. Password fields are refused. Dictation language support depends on the Mac and installed speech resources.
+
+The OpenAI API key is stored in macOS Keychain. Model, voice and other preferences are stored locally. No analytics, advertising, or application-owned cloud service is included. Session conversation history is held in memory and cleared on disconnect. Requested screenshots can be saved on the user's Desktop.
+
+The optional Chrome bridge binds only to 127.0.0.1, requires a pairing token, and starts disabled. The extension shares enabled-tab page text and action results with the Mac app, which can forward them to OpenAI. Disconnect Chrome in the app to close the bridge.
+
+This development version's publisher contact and hosted policy URL must be supplied before public distribution. The bundled privacy manifest declares audio and other user content for app functionality because it is transmitted to the user's OpenAI account. A release review must confirm the final disclosures against the final binary and provider configuration.
