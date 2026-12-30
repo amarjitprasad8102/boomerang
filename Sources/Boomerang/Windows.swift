@@ -70,6 +70,7 @@ final class SetupWindow {
 
 /// Icon, title and one line of text over a soft glow; shared by both setup steps.
 private struct SetupPage<Content: View>: View {
+    let step: Int
     let title: String
     let subtitle: String
     @ViewBuilder let content: Content
@@ -80,6 +81,15 @@ private struct SetupPage<Content: View>: View {
             Text(title).font(.system(size: 23, weight: .bold)).padding(.top, 12)
             Text(subtitle).font(.system(size: 13)).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).padding(.top, 5)
+            HStack(spacing: 7) {
+                Capsule().fill(step >= 1 ? Brand.blue : Color.secondary.opacity(0.2)).frame(width: 28, height: 4)
+                Capsule().fill(step >= 2 ? Brand.blue : Color.secondary.opacity(0.2)).frame(width: 28, height: 4)
+                Text(step == 1 ? "OpenAI key · 1 of 2" : "Mac permissions · 2 of 2")
+                    .font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+            }
+            .padding(.top, 13)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(step == 1 ? "Step 1 of 2. OpenAI key" : "Step 2 of 2. Mac permissions")
             content.padding(.top, 24)
         }
         .padding(.horizontal, 34)
@@ -124,7 +134,7 @@ struct APIKeyView: View {
     private var trimmed: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        SetupPage(title: "Meet Boomerang", subtitle: "Talk to your Mac and it does the work.\nConnect your OpenAI API key to begin.") {
+        SetupPage(step: 1, title: "Meet Boomerang", subtitle: "Talk or type to control your Mac.\nConnect your OpenAI API key to begin.") {
             VStack(spacing: 12) {
                 HStack(spacing: 9) {
                     Image(systemName: "key.fill").foregroundStyle(.secondary)
@@ -157,7 +167,7 @@ struct APIKeyView: View {
                 .disabled(trimmed.isEmpty || checking)
                 HStack(spacing: 5) {
                     Image(systemName: "lock.fill").font(.system(size: 9))
-                    Text("Kept in your Keychain.")
+                    Text("Kept in your Keychain. OpenAI usage is billed to your API account.")
                     Link("Get a key", destination: URL(string: "https://platform.openai.com/api-keys")!).foregroundStyle(Brand.blue)
                 }
                 .font(.system(size: 12)).foregroundStyle(.secondary).padding(.top, 4)
@@ -196,7 +206,7 @@ struct PermissionsView: View {
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        SetupPage(title: "Set up your Mac", subtitle: "Boomerang needs to hear you, see the screen\nand use the mouse and keyboard.") {
+        SetupPage(step: 2, title: "Set up your Mac", subtitle: "Boomerang needs the mic, screen access,\nand permission to use the mouse and keyboard.") {
             VStack(spacing: 10) {
                 row("mic.fill", "Microphone", "Hears what you ask for", .green, microphone, Permissions.requestMicrophone)
                 row("cursorarrow.click.2", "Accessibility", "Clicks, types and scrolls", Brand.blue, accessibility, Permissions.requestAccessibility)
@@ -209,6 +219,9 @@ struct PermissionsView: View {
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
                 row("text.bubble.fill", "Speech Recognition", "Optional: local Fn dictation", Brand.blue, speech) { WakeListener.askPermission {} }
+                Text("While AI is connected, mic audio and screen snapshots go to OpenAI. Replies stay on screen as text. Esc twice stops the AI.")
+                    .font(.system(size: 10)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 5)
                 Text("Fn: dictate · Control–Fn: AI · Esc twice: disconnect. For Fn shortcuts, set the Globe key to Do Nothing in Keyboard settings.")
                     .font(.system(size:11)).foregroundStyle(.secondary)
             }

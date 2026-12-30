@@ -216,17 +216,18 @@ import Testing
 }
 
 @Suite struct LiveTests {
-    @MainActor @Test func sendsOpenAISessionAndTools() throws {
-        let json = LiveClient.setupMessage(output: .audio, voice: .charon, tools: Toolbox.declarations, resumeHandle:nil)
+    @MainActor @Test func sendsTextOnlyOpenAISessionAndTools() throws {
+        let json = LiveClient.setupMessage(tools: Toolbox.declarations)
         #expect(JSONSerialization.isValidJSONObject(json))
         #expect(json["type"] as? String == "session.update")
         let session = try #require(json["session"] as? [String:Any])
-        #expect(session["output_modalities"] as? [String] == ["audio"])
+        #expect(session["output_modalities"] as? [String] == ["text"])
+        let audio = try #require(session["audio"] as? [String:Any])
+        #expect(audio["input"] != nil)
+        #expect(audio["output"] == nil)
         let tools = try #require(session["tools"] as? [[String:Any]])
         #expect(tools.allSatisfy { $0["type"] as? String == "function" })
         #expect(tools.contains { $0["name"] as? String == "browser_read" })
-        let text = LiveClient.setupMessage(output:.text,voice:.charon,tools:[],resumeHandle:nil)["session"] as? [String:Any]
-        #expect(text?["output_modalities"] as? [String] == ["text"])
     }
     @Test func parsesCompletedToolCallsBeforeEndingTurn() throws {
         let events = LiveClient.parse(["type":"response.done","response":["status":"completed","output":[["type":"function_call","call_id":"call1","name":"click","arguments":"{\"x\":50,\"y\":60}"]]]])
@@ -318,7 +319,7 @@ import Testing
 
 @Suite struct WakeWordTests {
     @Test func wakesOnlyWhenCalled() {
-        for call in ["Hey Boomerang", "hey juno YouTube kholo", "Boomerang open Safari", "so anyway hey Boomerang what is this", "Arre Boomerang suno", "Hey Juneau"] {
+        for call in ["Hey Boomerang", "hey Boomerang YouTube kholo", "Boomerang open Safari", "so anyway hey Boomerang what is this", "Arre Boomerang suno"] {
             #expect(WakeListener.wordsAfterCall(in: call) != nil, "\(call)")
         }
         for other in ["Hey you know what let us order food", "Are June mein chalte hain", "I read about Boomerang", "play some music", "hey", "", "Juneau is in Alaska", "Hi John", "Do you know", "Hey Juna", "Hey Junaid kal milte hain"] {
@@ -328,7 +329,7 @@ import Testing
 
     /// The name alone gets a plain "Yes?", a request goes to OpenAI as it was spoken.
     @Test func tellsACallFromARequest() {
-        for only in ["Hey Boomerang", "hey juno hey juno", "Boomerang"] { #expect(WakeListener.wordsAfterCall(in: only) == [], "\(only)") }
+        for only in ["Hey Boomerang", "hey Boomerang hey Boomerang", "Boomerang"] { #expect(WakeListener.wordsAfterCall(in: only) == [], "\(only)") }
         #expect(WakeListener.wordsAfterCall(in: "Hey Boomerang YouTube kholo") == ["youtube", "kholo"])
     }
 }

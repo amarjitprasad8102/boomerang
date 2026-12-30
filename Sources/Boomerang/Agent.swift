@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import os
 
-/// Ties the pieces together: mic and screen to OpenAI, OpenAI's voice and tool calls to the Mac.
+/// Ties the pieces together: mic and screen to OpenAI, then text and tool calls to the Mac.
 @MainActor
 final class Agent: ObservableObject {
     enum Phase: Equatable {
@@ -19,6 +19,10 @@ final class Agent: ObservableObject {
     @Published private(set) var isWorking = false
     /// Mic off and replies as text, for typing instead of talking.
     @Published private(set) var quiet = false
+    /// The latest request and on-screen reply, also shown in the compact conversation bar.
+    @Published private(set) var userText = ""
+    @Published private(set) var assistantText = ""
+    @Published private(set) var activityText = "Ready"
     var isOnCall: Bool { phase == .ready || phase == .connecting }
     /// No call, but set up for one: hung up, or the last one failed.
     private var isWaiting: Bool { if case .failed = phase { return true } else { return phase == .disconnected } }
@@ -47,12 +51,6 @@ final class Agent: ObservableObject {
     private var reconnectWhenIdle = false
     private var activity: NSObjectProtocol?
     private var hangUpAfterReply = false
-    private var introduceVoice = false
-    private var voiceIsNew = false
-    /// What the current connection answers with.
-    private var output = OutputModality.audio
-    /// Set once OpenAI turns TEXT down, so it is asked only once per launch.
-    private var textRefused = false
 
     private var queue: [[ToolCall]] = []
     private var running: [ToolCall] = []
@@ -137,11 +135,13 @@ final class Agent: ObservableObject {
         gate = MicGate()
         pending = []
         wasCalled = false
-        introduceVoice = false
         // The next call is a new conversation. What was open or said in this one may no longer hold.
         resumeHandle = nil
         history = []
         (heardText, saidText) = ("", "")
+        userText = ""
+        assistantText = ""
+        activityText = "Ready"
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         activity = nil
         phase = .off
@@ -159,10 +159,8 @@ final class Agent: ObservableObject {
     /// turned on the wake word.
     func hangUp() {
         log.info("hung up")
-        let audible = speaks
         stop()
         phase = .disconnected
-        if audible { NSSound(named: "Bottle")?.play() }
         waitForWakeWord()
     }
 
@@ -208,7 +206,6 @@ final class Agent: ObservableObject {
         // The server needs to hear one, or it waits for the end of the sentence forever.
         if !gate.isOpen { pending += [.send([Data(count: 32000)]), .endStream] }
         wasCalled = true
-        if Settings.voiceOutput { NSSound(named: "Pop")?.play() }
         watchUser()
         // The one that heard the name listens on until this one is ready.
         startMic()
@@ -236,7 +233,7 @@ final class Agent: ObservableObject {
         log.info("user took the mouse")
         interruptByUser(.mouse)
         // Not over a reply that is still being read.
-        if speaks || saidIsOld { overlay.showCaption("It’s all yours.", for: 2) }
+        overlay.showCaption("It’s all yours.", for: 2)
     }
 
     // MARK: Typing
@@ -249,6 +246,9 @@ final class Agent: ObservableObject {
     /// A typed request. One made while connecting goes out as soon as the call is up.
     func submit(_ text: String) {
         guard isOnCall else { return }
+        userText = text
+        assistantText = ""
+        activityText = "Thinking"
         typedText = typedText.map { $0 + "\n" + text } ?? text
         if phase == .ready { sendTyped() }
     }
@@ -278,7 +278,7 @@ final class Agent: ObservableObject {
             endQuiet()
             startMic()
         }
-        voiceOutputChanged()
+        activityText = quiet ? "Mic off" : "Listening"
     }
 
     private func beQuiet() {
@@ -299,29 +299,7 @@ final class Agent: ObservableObject {
 
     private static var now: Double { ProcessInfo.processInfo.systemUptime }
 
-    // MARK: Voice and text
-
-    /// Whether replies are spoken right now.
-    private var speaks: Bool { Settings.voiceOutput && !quiet }
-
-    func voiceOutputChanged() {
-        if speaks { overlay.hideCaption() } else { audio.stopPlayback() }
-        saidIsOld = true
-        // The modality is fixed when connecting, so switching it takes a new connection.
-        if wantedOutput != output { reconnectWhenIdle = true }
-    }
-
-    /// The voice is fixed per connection too, and a resumed one falls back to the old voice,
-    /// so this starts a fresh one and hands it the history. During a call the new voice says
-    /// something, so the user hears what they picked.
-    func voiceChanged() {
-        voiceIsNew = true
-        guard isOnCall, output == .audio, speaks else { return }
-        introduceVoice = true
-        reconnectWhenIdle = true
-    }
-
-    private var wantedOutput: OutputModality { speaks || textRefused ? .audio : .text }
+    // MARK: Text conversation
 
     private func dropConnection() {
         screenTimer?.invalidate()
@@ -348,24 +326,21 @@ final class Agent: ObservableObject {
         reconnectTask?.cancel()
         dropConnection()
         phase = .connecting
+        activityText = "Connecting"
         sentFingerprint = []
-        output = wantedOutput
-        if voiceIsNew {
-            voiceIsNew = false
-            resumeHandle = nil
-        }
         startedFresh = resumeHandle == nil
         let client = LiveClient()
         self.client = client
         client.onEvent = { [weak self] event in
             MainActor.assumeIsolated { self?.handle(event) }
         }
-        client.connect(apiKey: key, output: output, voice: Settings.voice, tools: Toolbox.declarations, resumeHandle: resumeHandle)
+        client.connect(apiKey: key, tools: Toolbox.declarations, resumeHandle: resumeHandle)
     }
 
     private func fail(_ message: String) {
         stop()
         phase = .failed(message)
+        activityText = "Needs attention"
         waitForWakeWord()
         overlay.showCaption(message, for: 10)
     }
@@ -374,10 +349,9 @@ final class Agent: ObservableObject {
         let wasReady = phase == .ready
         log.error("OpenAI session closed")
         dropConnection()
-        if failure.kind == .modalityRefused, output == .text {
-            // gemini-4-live answers only in audio today. Show the transcript of that instead.
-            textRefused = true
-            return connect()
+        if failure.kind == .modalityRefused {
+            fail("This OpenAI model did not accept text-only replies. Choose a Realtime model that supports text output.")
+            return
         }
         if failure.needsUser {
             fail(failure.message)
@@ -418,6 +392,7 @@ final class Agent: ObservableObject {
         switch event {
         case .ready:
             phase = .ready
+            activityText = quiet ? "Mic off" : "Listening"
             overlay.show()
             startScreenTimer()
             Task { await sendFrame(force: true) }
@@ -426,14 +401,10 @@ final class Agent: ObservableObject {
                 overlay.showCaption("Ready. Ctrl–Fn starts AI. Esc twice disconnects.", for: 5)
             }
             if startedFresh { client?.sendHistory(history) }
-            if introduceVoice {
-                introduceVoice = false
-                client?.sendText("(The user just picked this voice for you. Say one short sentence so they can hear it, in the language you have been speaking.)")
-            }
             if wasCalled, !wake.heardMore, Date().timeIntervalSince(lastSpeechAt) > 0.5 {
                 // A name alone has no language, and from its sound OpenAI picks one at random.
                 pending = []
-                client?.sendText("(The user called you by your name and is waiting. Say exactly \"Yes?\" and nothing else.)")
+                client?.sendText("(The user called you by your name and is waiting. Reply with exactly \"Yes?\" and nothing else.)")
             }
             wasCalled = false
             wake.reset()
@@ -454,17 +425,20 @@ final class Agent: ObservableObject {
                 guard let self, let current, self.client === current else { return }
                 self.failedAttempts = 0
             }
-        case .audio(let pcm):
-            if speaks { audio.play(pcm) }
         case .outputText(let text):
             saidText = saidIsOld ? text : saidText + text
             saidIsOld = false
+            assistantText = Overlay.tail(saidText, limit: 1200)
+            activityText = "Replying"
             saidAt = Date()
             heardIsOld = true
-            if !speaks || output == .text { overlay.showCaption(saidText) }
+            overlay.showCaption(saidText)
         case .inputText(let text):
             heardText = heardIsOld ? text : heardText + text
             heardIsOld = false
+            userText = heardText
+            assistantText = ""
+            activityText = "Thinking"
             halt.heardWords(at: Self.now)
             // Speech too quiet for the local detector still deserves a fresh look.
             if worker == nil, Date().timeIntervalSince(lastFrameAt) > 2 { sendFrameSoon() }
@@ -475,6 +449,8 @@ final class Agent: ObservableObject {
             if worker == nil { taskRunning = false }
             audio.stopPlayback()
             overlay.hideCaption()
+            assistantText = ""
+            activityText = quiet ? "Mic off" : "Listening"
             saidIsOld = true
         case .turnComplete:
             if !saidIsOld {
@@ -488,9 +464,11 @@ final class Agent: ObservableObject {
                 // The model can forget a key_up or mouse_up, and Cmd would stay down for the user.
                 toolbox.computer.releaseAll()
             }
-            if !speaks || output == .text { overlay.hideCaption(after: min(15, 3 + Double(saidText.count) * 0.05)) }
+            activityText = quiet ? "Mic off" : "Listening"
+            overlay.hideCaption(after: min(15, 3 + Double(saidText.count) * 0.05))
             if hangUpAfterReply { hangUpOnceQuiet() }
         case .toolCalls(let calls):
+            activityText = "Working"
             saidIsOld = true
             heardIsOld = true
             if !taskRunning {
@@ -687,7 +665,7 @@ final class Agent: ObservableObject {
     private func interruptByUser(_ reason: Halt.Reason) {
         client?.cancelResponse()
         BrowserBridge.shared.cancelPending()
-        guard taskRunning || audio.isPlaying else { return }
+        guard taskRunning || audio.isPlaying || !assistantText.isEmpty else { return }
         if taskRunning {
             halt.stop(reason, calls: (running + queue.joined()).map(\.id), at: Self.now)
             worker?.cancel()
@@ -695,6 +673,8 @@ final class Agent: ObservableObject {
         guard reason.silences else { return }
         audio.stopPlayback()
         overlay.hideCaption()
+        assistantText = ""
+        activityText = quiet ? "Mic off" : "Listening"
     }
 
     private func updateMood() {

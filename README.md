@@ -29,7 +29,9 @@ The AI session sends a screenshot on connection and **every 10 seconds**, plus c
 
 ## What is implemented
 
-- OpenAI Realtime WebSocket connection, microphone input, voice replies, transcripts and function tools.
+- OpenAI Realtime WebSocket connection with microphone input, live transcripts, text-only assistant replies and function tools.
+- A compact two-way conversation bar under the menu bar, with animated status and assistant replies that remain visible while tasks run.
+- Animated, labeled screen highlights when the assistant asks the user to perform a visible step.
 - Screen capture and Accessibility context; screenshot after desktop actions.
 - Click, double/triple/right/middle click, drag, scroll, type, key combinations, held keys, app switching, navigation, desktop and screenshot tools.
 - Boomerang artwork, warm orange/coral theme, menu icon and textured boomerang assistant cursor. The system cursor is temporarily hidden during AI actions and restored afterward.

@@ -54,7 +54,6 @@ struct LiveFailure: Error {
 
 enum LiveEvent {
     case ready
-    case audio(Data)
     case outputText(String)
     case inputText(String)
     case interrupted
@@ -72,9 +71,6 @@ struct Exchange {
     let said: String
 }
 
-/// What OpenAI answers with. The API takes exactly one per connection.
-enum OutputModality: String { case audio = "AUDIO", text = "TEXT" }
-
 /// One WebSocket connection to the OpenAI Realtime API. Make a new one to reconnect.
 /// Everything, callbacks included, runs on the main queue.
 final class LiveClient: NSObject {
@@ -89,11 +85,8 @@ final class LiveClient: NSObject {
     private var userSpeaking = false
     private var suppressActions = false
     private var imageItems: [String] = []
-    private var speakingItem: String?
-    private var audioBytes = 0
-    private var audioBegan = Date()
 
-    func connect(apiKey: String, output: OutputModality, voice: Voice, tools: [[String: Any]], resumeHandle: String?) {
+    func connect(apiKey: String, tools: [[String: Any]], resumeHandle: String?) {
         var url = URLComponents(string: "wss://api.openai.com/v1/realtime")!
         url.queryItems = [URLQueryItem(name: "model", value: Self.model)]
         var request = URLRequest(url: url.url!)
@@ -105,24 +98,24 @@ final class LiveClient: NSObject {
         task.maximumMessageSize = 16 * 1024 * 1024
         task.resume()
         receive()
-        send(Self.setupMessage(output: output, voice: voice, tools: tools, resumeHandle: nil))
+        send(Self.setupMessage(tools: tools))
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
             guard let self, !self.finished, !self.isReady else { return }
             self.finish(LiveFailure(kind: .timeout, detail: "OpenAI session setup timed out."))
         }
     }
 
-    static func setupMessage(output: OutputModality, voice: Voice, tools: [[String: Any]], resumeHandle: String?) -> [String: Any] {
+    static func setupMessage(tools: [[String: Any]]) -> [String: Any] {
         ["type": "session.update", "session": [
             "type": "realtime", "instructions": Prompt.instruction,
-            "output_modalities": [output == .audio ? "audio" : "text"],
+            // Boomerang uses audio as input and always returns text on screen.
+            "output_modalities": ["text"],
             "tools": tools, "tool_choice": "auto",
             "audio": [
                 "input": ["format": ["type": "audio/pcm", "rate": 24000],
                           "transcription": ["model": "gpt-4o-mini-transcribe"],
                           "turn_detection": ["type": "server_vad", "threshold": 0.6,
                                              "silence_duration_ms": 600, "create_response": false, "interrupt_response": true]],
-                "output": ["format": ["type": "audio/pcm", "rate": 24000], "voice": voice.rawValue]
             ]
         ]]
     }
@@ -187,11 +180,6 @@ final class LiveClient: NSObject {
         suppressActions = true
         pendingReply = false
         if responseActive { send(["type":"response.cancel"]) }
-        if let item = speakingItem, audioBytes > 0 {
-            let elapsed = Int(Date().timeIntervalSince(audioBegan)*1000)
-            send(["type":"conversation.item.truncate","item_id":item,"content_index":0,"audio_end_ms":max(0,min(elapsed,audioBytes/48))])
-        }
-        speakingItem = nil; audioBytes = 0
     }
     private func send(_ message: [String: Any]) {
         guard !finished, let data = try? JSONSerialization.data(withJSONObject:message) else { return }
@@ -238,10 +226,6 @@ final class LiveClient: NSObject {
         if type == "input_audio_buffer.speech_started" { userSpeaking = true; pendingReply = false; suppressActions = true }
         if type == "input_audio_buffer.committed" { userSpeaking = false; pendingReply = false; requestReply() }
         if type == "response.created" { responseActive = true }
-        if type == "response.output_audio.delta" {
-            if speakingItem != message["item_id"] as? String { speakingItem = message["item_id"] as? String; audioBytes = 0; audioBegan = Date() }
-            audioBytes += Data(base64Encoded:message["delta"] as? String ?? "")?.count ?? 0
-        }
         if type == "response.done" { responseActive = false }
         for event in Self.parse(message) {
             if case .toolCalls = event, suppressActions { onEvent?(.turnComplete); continue }
@@ -254,8 +238,8 @@ final class LiveClient: NSObject {
         case "session.updated": return [.ready]
         case "input_audio_buffer.speech_started": return [.interrupted]
         case "conversation.item.input_audio_transcription.completed": return [.inputText(message["transcript"] as? String ?? "")]
-        case "response.output_audio.delta":
-            return Data(base64Encoded:message["delta"] as? String ?? "").map { [.audio($0)] } ?? []
+        // Ignore any unexpected audio output event. The session is configured for text only.
+        case "response.output_audio.delta": return []
         case "response.output_audio_transcript.delta", "response.output_text.delta": return [.outputText(message["delta"] as? String ?? "")]
         case "response.done":
             let response = message["response"] as? [String:Any] ?? [:]

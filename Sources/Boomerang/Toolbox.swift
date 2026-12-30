@@ -85,9 +85,9 @@ final class Toolbox {
         tool("navigate", "Open a web address in the default browser.", ["url": string("http or https address")], required: ["url"]),
         tool("go_back", "Back, in a browser or Finder."),
         tool("go_forward", "Forward, in a browser or Finder."),
-        tool("highlight", "Draw a box on screen without clicking. Use when the user asks where something is or how to do it themselves.", [
+        tool("highlight", "Draw an animated box around a visible control when the user must do a step themselves. Label the exact control or action. Do not click.", [
             "x": number("Center"), "y": number("Center"), "width": x, "height": y, "label": string("A few words"),
-        ], required: ["x", "y"]),
+        ], required: ["x", "y", "label"]),
         tool(endCall, "Hang up this call. Use when the user says goodbye or asks you to disconnect or stop listening."),
     ]
 

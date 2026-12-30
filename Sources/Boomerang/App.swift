@@ -26,7 +26,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var phaseWatcher: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        Settings.registerDefaults()
         functionKeys = FunctionShortcuts()
         functionKeys?.onAction = { [weak self] action in
             guard let self else { return }
@@ -153,6 +152,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         if !agent.isOnCall { begin(startAI: true) }
         guard agent.isOnCall else { return }
+        agent.pauseForTyping()
         agent.submit(text)
         showCompactBar(focusSearch: false)
     }

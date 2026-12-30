@@ -100,7 +100,6 @@ private struct PanelSwitch: ToggleStyle {
 }
 
 struct PanelView: View {
-    private static let drawerTime = 0.22
     private static let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
 
     @ObservedObject var agent: Agent
@@ -112,9 +111,6 @@ struct PanelView: View {
     let connect: () -> Void
     let type: () -> Void
 
-    @State private var speaks = Settings.voiceOutput
-    @State private var voice = Settings.voice
-    @State private var showsVoices = false
     @State private var wakeWord = Settings.wakeWord
     private let wakeDenied = WakeListener.isDenied
     private let missingPermissions = Permissions.missingCount
@@ -139,8 +135,11 @@ struct PanelView: View {
                     .font(.system(size: 10)).foregroundStyle(.secondary).padding(.horizontal, 10).padding(.bottom, 8)
             }
             card {
-                row("bubble.left.fill", "Replies", nil, tint: Brand.blue, on: true) { replyPicker }
-                if speaks { voiceDrawer }
+                row("text.bubble.fill", "Assistant replies", "Text on screen", tint: Brand.blue, on: true) {
+                    Text("Text only").font(.system(size: 12, weight: .medium)).foregroundStyle(Brand.blue)
+                }
+                Text("Your voice is input. Boomerang never reads replies aloud.")
+                    .font(.system(size: 10)).foregroundStyle(.secondary).padding(.horizontal, 10).padding(.bottom, 8)
                 divider
                 row("waveform", "“Hey \(WakeListener.name)”", wakeDetail, tint: .green, on: wakeWord && !wakeDenied) {
                     Toggle("Wake word", isOn: $wakeWord)
@@ -174,8 +173,6 @@ struct PanelView: View {
                 .shadow(color: .black.opacity(0.28), radius: 11, y: 5)
                 .mask(Rectangle().padding(-40).overlay(Self.shape.blendMode(.destinationOut)).compositingGroup())
         }
-        .onChange(of: speaks) { Settings.voiceOutput = speaks; agent.voiceOutputChanged() }
-        .onChange(of: voice) { Settings.voice = voice; agent.voiceChanged() }
         .onChange(of: wakeWord) {
             Settings.wakeWord = wakeWord
             if wakeWord, wakeDenied { Permissions.openSettings("Privacy_SpeechRecognition") }
@@ -229,65 +226,6 @@ struct PanelView: View {
 
     private var wakeDetail: String {
         wakeWord && wakeDenied ? "Allow Speech Recognition" : "Keeps the mic on"
-    }
-
-    // MARK: Replies
-
-    /// Both choices are named, so nobody has to guess what "off" means.
-    private var replyPicker: some View {
-        HStack(spacing: 0) {
-            segment("Voice", value: true)
-            segment("Text", value: false)
-        }
-        .padding(2)
-        .background(Capsule().fill(.primary.opacity(0.09)))
-    }
-
-    private func segment(_ title: String, value: Bool) -> some View {
-        let selected = speaks == value
-        return Button { withAnimation(.easeOut(duration: Self.drawerTime)) { speaks = value } } label: {
-            Text(title)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(selected ? .white : .secondary)
-                .frame(width: 50, height: 22)
-                .background(Capsule().fill(selected ? AnyShapeStyle(Brand.blue) : AnyShapeStyle(.clear)))
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private var voiceDrawer: some View {
-        VStack(spacing: 0) {
-            DrawerRow { withAnimation(.easeOut(duration: Self.drawerTime)) { showsVoices.toggle() } } label: {
-                Text("Voice")
-                Spacer()
-                Text(voice.title).foregroundStyle(.secondary)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-                    .rotationEffect(.degrees(showsVoices ? 90 : 0))
-            }
-            VStack(spacing: 0) {
-                ForEach(Voice.allCases, id: \.self) { option in
-                    DrawerRow { voice = option } label: {
-                        Text(option.title)
-                        Text(option.character).font(.system(size: 11)).foregroundStyle(.secondary)
-                        Spacer()
-                        if option == voice {
-                            Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Brand.blue)
-                        }
-                    }
-                    .accessibilityAddTraits(option == voice ? .isSelected : [])
-                }
-            }
-            .frame(height: showsVoices ? nil : 0, alignment: .top)
-            .clipped()
-            .opacity(showsVoices ? 1 : 0)
-            .allowsHitTesting(showsVoices)
-            .accessibilityHidden(!showsVoices)
-        }
-        .padding(.bottom, 6)
     }
 
     private var footer: some View {
@@ -354,27 +292,5 @@ struct PanelView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-    }
-}
-
-/// A line inside a card, level with the row titles, that lights up under the pointer.
-private struct DrawerRow<Label: View>: View {
-    let action: () -> Void
-    @ViewBuilder let label: Label
-    @State private var hovered = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) { label }
-                .font(.system(size: 13))
-                .padding(.horizontal, 7)
-                .frame(maxWidth: .infinity, minHeight: 26)
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.primary.opacity(hovered ? 0.08 : 0)))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.leading, 42)
-        .padding(.trailing, 4)
-        .onHover { hovered = $0 }
     }
 }

@@ -1,31 +1,9 @@
 import Foundation
 import Security
 
-/// A few of OpenAI's prebuilt voices, under the names ChromePilot uses for them.
-enum Voice: String, CaseIterable {
-    case charon = "marin", orus = "cedar", puck = "coral", kore = "ash", aoede = "sage", zephyr = "shimmer"
-    var title: String { rawValue.capitalized }
-    var character: String { "OpenAI voice" }
-}
-
 /// User preferences. The API key lives in the Keychain, everything else in UserDefaults.
 enum Settings {
     private static let defaults = UserDefaults.standard
-
-    static func registerDefaults() {
-        defaults.register(defaults: ["voiceOutput": true])
-    }
-
-    /// On: Boomerang speaks. Off: it stays silent and its words appear under the cursor.
-    static var voiceOutput: Bool {
-        get { defaults.bool(forKey: "voiceOutput") }
-        set { defaults.set(newValue, forKey: "voiceOutput") }
-    }
-
-    static var voice: Voice {
-        get { defaults.string(forKey: "voice").flatMap(Voice.init) ?? .charon }
-        set { defaults.set(newValue.rawValue, forKey: "voice") }
-    }
 
     /// Whether saying the name connects a disconnected call. Off unless asked for, because
     /// it keeps the mic, and macOS's mic indicator, on after hanging up.

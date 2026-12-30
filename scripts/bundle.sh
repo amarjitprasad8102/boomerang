@@ -4,6 +4,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Keep the local Mac app and release artifacts connected to the configured portal.
+# This file is ignored by Git and contains only the Amplify public client settings.
+if [ -f .build/amplify-public.env ]; then
+    set -a
+    source .build/amplify-public.env
+    set +a
+fi
+
 # SDK 27's State macro plugin is absent in some Command Line Tools installs.
 if [ -d /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk ]; then
     export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk

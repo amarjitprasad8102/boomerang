@@ -319,6 +319,8 @@ private struct CaptionView: View {
         Text(model.text)
             .font(Font(Self.font))
             .foregroundStyle(.white)
+            .contentTransition(.opacity)
+            .animation(.easeOut(duration: 0.16), value: model.text)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .padding(.horizontal, Self.padding.width)
             .padding(.vertical, Self.padding.height)
@@ -332,14 +334,16 @@ private struct CaptionView: View {
 private struct HighlightView: View {
     static let margin: CGFloat = 40
     let label: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var settled = false
+    @State private var pulsing = false
 
     var body: some View {
         RoundedRectangle(cornerRadius: 11, style: .continuous)
-            .strokeBorder(Brand.gradient, lineWidth: 3)
-            .shadow(color: Brand.blue.opacity(0.8), radius: 9)
+            .strokeBorder(Brand.gradient, lineWidth: pulsing ? 4 : 3)
+            .shadow(color: Brand.blue.opacity(pulsing ? 0.95 : 0.62), radius: pulsing ? 14 : 8)
             .padding(Self.margin - 7)
-            .scaleEffect(settled ? 1 : 1.12)
+            .scaleEffect(settled ? (pulsing ? 1.035 : 1) : 1.12)
             .overlay(alignment: .top) {
                 if let label, !label.isEmpty {
                     Text(label)
@@ -354,6 +358,10 @@ private struct HighlightView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .onAppear { withAnimation(.spring(duration: 0.45, bounce: 0.35)) { settled = true } }
+            .onAppear {
+                withAnimation(.spring(duration: 0.45, bounce: 0.35)) { settled = true }
+                guard !reduceMotion else { return }
+                withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { pulsing = true }
+            }
     }
 }
