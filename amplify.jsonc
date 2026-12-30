@@ -1,9 +1,9 @@
 {
   "name": "boomerang",
   "deploy": {
-    "install": "npm ci",
-    "build": "npm run build",
-    "output_directory": "dist"
+    "install": "cd portal && npm ci",
+    "build": "cd portal && npm run build",
+    "output_directory": "portal/dist"
   },
   "spa_fallback": "/index.html",
   "backend": {
