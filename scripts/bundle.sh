@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds .build/Boomerang.app and signs it, without installing it.
+# Builds a locally signed Boomerang.app and signs it, without installing it.
 # With --universal it runs on Intel Macs too, which takes twice as long.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -9,7 +9,8 @@ if [ -d /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk ]; then
     export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
 fi
 name="Boomerang Local Signing"
-app=.build/Boomerang.app
+build_root="${BOOMERANG_BUILD_ROOT:-${TMPDIR:-/tmp}/BoomerangBuild}"
+app="$build_root/Boomerang.app"
 stage_root=$(mktemp -d "${TMPDIR:-/tmp}/Boomerang-sign.XXXXXX")
 stage_app="$stage_root/Boomerang.app"
 trap 'rm -rf "$stage_root"' EXIT
@@ -71,7 +72,7 @@ for arch in $archs; do
     binaries+=("$(swift build --build-system native -c release --arch "$arch" -Xswiftc -module-cache-path -Xswiftc "$PWD/.build/BoomerangModuleCache" --show-bin-path)/Boomerang")
 done
 
-mkdir -p "$stage_app/Contents/MacOS" "$stage_app/Contents/Resources"
+mkdir -p "$build_root" "$stage_app/Contents/MacOS" "$stage_app/Contents/Resources"
 lipo -create "${binaries[@]}" -output "$stage_app/Contents/MacOS/Boomerang"
 cp docs/boomerang-cursor.png "$stage_app/Contents/Resources/BoomerangCursor.png"
 cp scripts/AppIcon.icns "$stage_app/Contents/Resources/AppIcon.icns"
@@ -86,6 +87,9 @@ cp scripts/PrivacyInfo.xcprivacy "$stage_app/Contents/Resources/PrivacyInfo.xcpr
 
 strip_bundle_metadata() {
     xattr -cr "$1"
+    # File Provider can materialize AppleDouble sidecar files after ditto copies an
+    # app into the workspace. They are not resources and must not ship inside .app.
+    find "$1" -type f -name '._*' -delete
     # Finder and File Provider can attach these to app bundles inside Documents
     # immediately after xattr -cr. Remove the package-level copies explicitly.
     xattr -d com.apple.FinderInfo "$1" 2>/dev/null || true
@@ -100,3 +104,5 @@ codesign --verify --strict --verbose=2 "$stage_app"
 # signature is written. Sign and verify in /tmp, then place the finished bundle here.
 rm -rf "$app"
 ditto "$stage_app" "$app"
+strip_bundle_metadata "$app"
+codesign --verify --deep --strict --verbose=2 "$app"

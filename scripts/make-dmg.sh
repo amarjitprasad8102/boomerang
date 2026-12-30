@@ -9,7 +9,8 @@ version=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" scripts/
 dmg=dist/Boomerang-$version.dmg
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mv .build/Boomerang.app "$work/"
+build_root="${BOOMERANG_BUILD_ROOT:-${TMPDIR:-/tmp}/BoomerangBuild}"
+mv "$build_root/Boomerang.app" "$work/"
 ln -s /Applications "$work/Applications"
 mkdir -p dist
 hdiutil create -quiet -ov -volname Boomerang -srcfolder "$work" -fs HFS+ -format UDZO "$dmg"

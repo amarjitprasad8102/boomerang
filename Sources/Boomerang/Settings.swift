@@ -42,11 +42,17 @@ enum Settings {
         kSecAttrAccount as String: "openai-api-key",
     ]
 
-    /// Cached so a rebuilt (re-signed) app asks for Keychain access at most once per launch.
+    /// Cache the lookup attempt as well as its result. If the user denies or cancels
+    /// the macOS Keychain prompt, repeated UI checks must not reopen it in the same launch.
+    private static let keyLock = NSLock()
     private static var cachedKey: String?
+    private static var hasLookedUpKeychain = false
 
     static var apiKey: String? {
-        if let cachedKey { return cachedKey }
+        keyLock.lock()
+        defer { keyLock.unlock() }
+        guard !hasLookedUpKeychain else { return cachedKey }
+        hasLookedUpKeychain = true
         var query = keyQuery
         query[kSecReturnData as String] = true
         var item: CFTypeRef?
@@ -59,12 +65,22 @@ enum Settings {
     }
 
     static func saveAPIKey(_ key: String) -> Bool {
-        SecItemDelete(keyQuery as CFDictionary)
-        var item = keyQuery
-        item[kSecValueData as String] = Data(key.utf8)
-        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { return false }
+        keyLock.lock()
+        defer { keyLock.unlock() }
+        let attributes: [String: Any] = [
+            kSecValueData as String: Data(key.utf8),
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
+        ]
+        let status = SecItemUpdate(keyQuery as CFDictionary, attributes as CFDictionary)
+        if status == errSecItemNotFound {
+            var item = keyQuery
+            item.merge(attributes) { _, new in new }
+            guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { return false }
+        } else if status != errSecSuccess {
+            return false
+        }
         cachedKey = key
+        hasLookedUpKeychain = true
         return true
     }
 }

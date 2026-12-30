@@ -56,10 +56,10 @@ Requires macOS 14+, Apple Command Line Tools and a compatible macOS SDK. This ma
 
 ```sh
 bash scripts/bundle.sh
-open .build/Boomerang.app
+open "${BOOMERANG_BUILD_ROOT:-${TMPDIR:-/tmp}/BoomerangBuild}/Boomerang.app"
 ```
 
-The build script provisions a stable, self-signed signing identity in the ignored `.build/signing` directory. It does not require an AWS access key or a Keychain password. If the local signing identity changes, macOS may need the app's privacy permissions approved again.
+The signed app bundle is built outside the synced workspace to avoid Finder metadata invalidating its signature. `BOOMERANG_BUILD_ROOT` can override its location. The build script provisions a stable, self-signed signing identity in the ignored `.build/signing` directory. It does not require an AWS access key or a Keychain password. If the local signing identity changes, macOS may need the app's privacy permissions and Keychain access approved again.
 
 The default model is `gpt-realtime`. You may choose another image-capable, function-calling Realtime model supported by your OpenAI account:
 

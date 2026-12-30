@@ -9,7 +9,8 @@ case "$BOOMERANG_SIGNING_IDENTITY" in
   *) echo 'A Developer ID Application certificate is required.' >&2; exit 1 ;;
 esac
 bash scripts/bundle.sh --universal
-app=.build/Boomerang.app
+build_root="${BOOMERANG_BUILD_ROOT:-${TMPDIR:-/tmp}/BoomerangBuild}"
+app="$build_root/Boomerang.app"
 codesign --force --timestamp --options runtime --entitlements scripts/Boomerang.entitlements --sign "$BOOMERANG_SIGNING_IDENTITY" "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 mkdir -p dist

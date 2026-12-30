@@ -25,6 +25,8 @@ The web app creates a random 256-bit code and saves only its SHA-256 digest in `
 
 The account portal is the authentication interface. The first native handoff confirms the signed-in account to the Mac app, while OpenAI credentials stay local in Keychain. This handoff alone is not a refreshable native Amplify session.
 
+The Mac app caches the Keychain lookup result for the process lifetime and does not retry a denied or cancelled read on every UI refresh. Saving a replacement key updates the existing item when possible, which preserves its access policy. A new code-signing identity can still require a fresh macOS approval. Keep the local signing identity intact between developer builds. Public releases need the same Apple Developer ID identity across updates so macOS can recognize the app consistently. Build the signed bundle outside synced folders because Finder metadata can invalidate a bundle signature.
+
 The account code pins the Amplify client’s transitive `better-auth` package to version `1.7.32`, which is beyond the affected range reported for GHSA-q747-mqgr-4gh7. The portal enables only email/password authentication. Keep the lockfile override and re-check the advisory when upgrading the Amplify client.
 
 ## Local development
@@ -46,4 +48,4 @@ The planned AWS Amplify **Basic** tier is currently $0/month, with fixed service
 
 ## Mac release
 
-The bundled `public/downloads/Boomerang-Mac.zip` is a developer preview. It is locally signed but is not signed with an Apple Developer ID and is not notarized. A public macOS release requires the owner’s Apple Developer ID signing certificate and notarization credentials. Do not describe the current ZIP as a notarized release.
+The bundled `public/downloads/Boomerang-Mac.zip` is a developer preview. It is locally signed but is not signed with an Apple Developer ID and is not notarized. A public macOS release requires the owner’s Apple Developer ID signing certificate and notarization credentials. The website account sign-in does not replace the separate macOS Keychain approval for the locally stored OpenAI key. Do not describe the current ZIP as a notarized release.

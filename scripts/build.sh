@@ -3,7 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-app=.build/Boomerang.app
+build_root="${BOOMERANG_BUILD_ROOT:-${TMPDIR:-/tmp}/BoomerangBuild}"
+app="$build_root/Boomerang.app"
 target=/Applications/Boomerang.app
 
 scripts/bundle.sh
