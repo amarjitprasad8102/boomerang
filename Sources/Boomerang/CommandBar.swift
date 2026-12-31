@@ -78,6 +78,14 @@ final class CommandBar {
         self.window = window
     }
 
+    func focus() { window?.makeKeyAndOrderFront(nil) }
+
+    /// Keep the original SwiftUI view (including any draft) while inspecting usage.
+    func hideForUsage() -> () -> Void {
+        window?.orderOut(nil)
+        return { [weak window] in window?.orderFrontRegardless() }
+    }
+
     func close() {
         window?.orderOut(nil)
         window = nil
@@ -91,6 +99,7 @@ struct CommandBarView: View {
     let connect: () -> Void
     let submit: (String) -> Void
     let expand: () -> Void
+    let showUsage: () -> Void
     let stop: () -> Void
 
     @State private var text = ""
@@ -183,7 +192,10 @@ struct CommandBarView: View {
             }
             Text(activeLabel).font(.system(size: 13, weight: .semibold))
             Spacer(minLength: 4)
-            if agent.isOnCall { stopButton }
+            if agent.isOnCall {
+                SessionCostButton(meter: agent.usage, open: showUsage)
+                stopButton
+            }
         }
         .frame(minHeight: 27)
     }

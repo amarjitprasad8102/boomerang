@@ -41,6 +41,7 @@ final class Agent: ObservableObject {
     private let wake = WakeListener()
     private lazy var toolbox = Toolbox(overlay: overlay)
 
+    let usage: UsageMeter
     private var client: LiveClient?
     private var resumeHandle: String?
     /// The last few exchanges, for connections that can't be resumed. Kept in memory only.
@@ -86,7 +87,8 @@ final class Agent: ObservableObject {
     private var saidIsOld = true
     private var announceReady = false
 
-    init() {
+    init(usage: UsageMeter? = nil) {
+        self.usage = usage ?? UsageMeter()
         audio.onChunk = { [weak self] pcm, detector in
             MainActor.assumeIsolated { self?.heard(pcm, detector) }
         }
@@ -108,6 +110,7 @@ final class Agent: ObservableObject {
     func start(announce: Bool = false, muted: Bool = false) {
         guard Settings.apiKey != nil else { return }
         stop()
+        usage.begin(model: LiveClient.model)
         screensSent = 0
         lastScreenSent = nil
         announceReady = announce
@@ -199,6 +202,7 @@ final class Agent: ObservableObject {
     private func answer(_ spoken: [Data]) {
         guard isWaiting else { return }
         log.info("woken up")
+        usage.begin(model: LiveClient.model)
         gate = wake.gate
         pending = [.send(spoken)]
         // Recognized only after the user went quiet, so no pause will follow from the mic.
@@ -333,6 +337,9 @@ final class Agent: ObservableObject {
         startedFresh = resumeHandle == nil
         let client = LiveClient()
         self.client = client
+        client.onUsage = { [weak self] event in
+            MainActor.assumeIsolated { self?.usage.receive(event) }
+        }
         client.onEvent = { [weak self] event in
             MainActor.assumeIsolated { self?.handle(event) }
         }

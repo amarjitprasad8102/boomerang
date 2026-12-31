@@ -169,6 +169,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                 connect: { [weak self] in self?.begin(startAI: true) },
                                 submit: { [weak self] text in self?.runCommand(text) },
                                 expand: { [weak self] in self?.showMainPanel() },
+                                showUsage: { [weak self] in self?.showMainPanel(usage: true) },
                                 stop: { [weak self] in self?.stopAndReturnToPanel() }),
                 focusSearch: focusSearch)
     }
@@ -195,9 +196,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showMainPanel()
     }
 
-    private func showMainPanel() {
+    private func showMainPanel(usage: Bool = false) {
         guard !panel.isOpen, let button = statusItem?.button else { return }
-        bar.close()
+        let returnToBar = usage ? bar.hideForUsage() : nil
+        if !usage { bar.close() }
         func closing(_ action: @escaping () -> Void) -> () -> Void {
             { [weak self] in self?.panel.close(); action() }
         }
@@ -213,8 +215,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                  if Settings.apiKey == nil || !Permissions.allGranted { self?.panel.close() }
                                  self?.begin(startAI: true)
                              },
-                             type: { [weak self] in self?.toggleBar() }),
-                   below: button)
+                             type: { [weak self] in
+                                 guard let self else { return }
+                                 if usage { self.panel.close(); self.bar.focus() }
+                                 else { self.toggleBar() }
+                             },
+                             showUsage: usage,
+                             panelHeight: min(586, max(280, (button.window?.screen?.visibleFrame.height ?? 640) - 54))),
+                   below: button, onDismiss: returnToBar)
     }
 
     /// The pointer with a small wake behind it, as a template so macOS tints it.

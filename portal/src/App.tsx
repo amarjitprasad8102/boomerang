@@ -9,7 +9,7 @@ type Download = { id: number; owner_id: string; artifact: string; created_at: st
 type Mode = 'signin' | 'signup';
 
 const artifact = 'Boomerang-Mac.zip';
-const release = '0.1.2';
+const release = '0.1.3';
 
 function errorText(error: unknown): string {
   const e = error as { code?: string; message?: string; retryAfter?: number };
@@ -156,7 +156,7 @@ function App() {
     finally { setBusy(false); }
   }
 
-  async function downloadApp(file = artifact, eventName = 'macos-preview-0.1.2') {
+  async function downloadApp(file = artifact, eventName = 'macos-preview-0.1.3') {
     if (backend && account) {
       const { error } = await backend.from('download_events').insert({ artifact: eventName });
       if (error) setMessage(`Download logging failed: ${errorText(error)}`);

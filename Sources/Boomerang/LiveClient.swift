@@ -114,6 +114,9 @@ struct Exchange {
 /// Everything, callbacks included, runs on the main queue.
 final class LiveClient: NSObject {
     static var model: String { UserDefaults.standard.string(forKey: "openaiModel") ?? "gpt-realtime" }
+    static let transcriptionModel = "gpt-4o-mini-transcribe"
+    var onUsage: ((UsageEvent) -> Void)?
+    private var usageFeed = UsageFeed()
     var onItemAccepted: ((String) -> Void)?
     var onEvent: ((LiveEvent) -> Void)?
     private(set) var isReady = false
@@ -154,7 +157,7 @@ final class LiveClient: NSObject {
             "tools": tools, "tool_choice": "auto",
             "audio": [
                 "input": ["format": ["type": "audio/pcm", "rate": 24000],
-                          "transcription": ["model": "gpt-4o-mini-transcribe"],
+                          "transcription": ["model": Self.transcriptionModel],
                           // Binary Double(0.6) serializes with 17 places on macOS, which Realtime rejects.
                           "turn_detection": ["type": "server_vad", "threshold": NSDecimalNumber(string: "0.6"),
                                              "silence_duration_ms": 600, "create_response": false, "interrupt_response": true]],
@@ -246,6 +249,8 @@ final class LiveClient: NSObject {
         finish(.transport(status: status, error: error))
     }
     func close() {
+        if usageFeed.awaitingUsage || responseActive { onUsage?(.interrupted) }
+        onUsage = nil
         finished = true; isReady = false; onEvent = nil; onItemAccepted = nil
         task?.cancel(with:.normalClosure,reason:nil)
         session?.invalidateAndCancel(); task = nil; session = nil
@@ -275,6 +280,7 @@ final class LiveClient: NSObject {
     }
     func handle(_ message: [String:Any]) {
         guard !finished else { return }
+        if let onUsage, let event = usageFeed.observe(message) { onUsage(event) }
         let type = message["type"] as? String ?? ""
         if ["conversation.item.added", "conversation.item.created", "conversation.item.done"].contains(type),
            let item = message["item"] as? [String: Any], let id = item["id"] as? String {

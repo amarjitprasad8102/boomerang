@@ -39,9 +39,10 @@ final class MenuPanel {
 
     private var window: Window?
     private var outsideClicks: Any?
+    private var onDismiss: (() -> Void)?
     var isOpen: Bool { window != nil }
 
-    func open<V: View>(_ view: V, below button: NSStatusBarButton) {
+    func open<V: View>(_ view: V, below button: NSStatusBarButton, onDismiss: (() -> Void)? = nil) {
         close()
         guard let anchor = button.window?.frame, let screen = button.window?.screen ?? NSScreen.main else { return }
         // Taller than the content and see-through below it, so the content can grow and
@@ -68,6 +69,7 @@ final class MenuPanel {
         window.makeKeyAndOrderFront(nil)
         window.animator().alphaValue = 1
         self.window = window
+        self.onDismiss = onDismiss
         outsideClicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             MainActor.assumeIsolated { self?.close() }
         }
@@ -78,6 +80,9 @@ final class MenuPanel {
         outsideClicks = nil
         window?.orderOut(nil)
         window = nil
+        let action = onDismiss
+        onDismiss = nil
+        action?()
     }
 }
 
@@ -111,6 +116,8 @@ struct PanelView: View {
     let connect: () -> Void
     let type: () -> Void
 
+    @State var showUsage = false
+    var panelHeight: CGFloat = 586
     @State private var wakeWord = Settings.wakeWord
     private let wakeDenied = WakeListener.isDenied
     private let missingPermissions = Permissions.missingCount
@@ -119,6 +126,46 @@ struct PanelView: View {
     var body: some View {
         VStack(spacing: 10) {
             header
+            Picker("Boomerang section", selection: $showUsage) {
+                Text("Controls").tag(false)
+                Text("Model & Usage").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .controlSize(.large)
+            ScrollView(.vertical) {
+                if showUsage {
+                    ModelUsageView(meter: agent.usage, connected: agent.isOnCall)
+                } else {
+                    controls
+                }
+            }
+            .id(showUsage)
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Divider()
+            footer
+        }
+        .toggleStyle(PanelSwitch())
+        .controlSize(.small)
+        .labelsHidden()
+        .padding(12)
+        .frame(width: 376, height: panelHeight)
+        .background(Glass(cornerRadius: 24))
+        .background {
+            // Only the part outside the panel, or it would show through the glass.
+            Self.shape.fill(.black)
+                .shadow(color: .black.opacity(0.28), radius: 11, y: 5)
+                .mask(Rectangle().padding(-40).overlay(Self.shape.blendMode(.destinationOut)).compositingGroup())
+        }
+        .onChange(of: wakeWord) {
+            Settings.wakeWord = wakeWord
+            if wakeWord, wakeDenied { Permissions.openSettings("Privacy_SpeechRecognition") }
+            agent.wakeWordChanged()
+        }
+    }
+
+    private var controls: some View {
+        VStack(spacing: 10) {
             card {
                 link("mic", "Fn · Dictation", dictation.isListening ? "Insert" : "Start", tint: Brand.blue, warn: false, action: toggleDictation)
                 Text("Ctrl–Fn starts AI · Esc twice stops all")
@@ -158,26 +205,11 @@ struct PanelView: View {
                 Text(browser.status).font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 10)
                 if browser.enabled { Button("Disconnect Chrome") { browser.stop() }.padding(.bottom, 8) }
             }
-            Button("Stop AI and disconnect") { dictation.cancel(); agent.stop() }
-            footer
+            if agent.isOnCall || dictation.isListening {
+                Button("Stop AI and disconnect") { dictation.cancel(); agent.stop() }
+            }
         }
-        .toggleStyle(PanelSwitch())
-        .controlSize(.small)
-        .labelsHidden()
-        .padding(12)
-        .frame(width: 304)
-        .background(Glass(cornerRadius: 24))
-        .background {
-            // Only the part outside the panel, or it would show through the glass.
-            Self.shape.fill(.black)
-                .shadow(color: .black.opacity(0.28), radius: 11, y: 5)
-                .mask(Rectangle().padding(-40).overlay(Self.shape.blendMode(.destinationOut)).compositingGroup())
-        }
-        .onChange(of: wakeWord) {
-            Settings.wakeWord = wakeWord
-            if wakeWord, wakeDenied { Permissions.openSettings("Privacy_SpeechRecognition") }
-            agent.wakeWordChanged()
-        }
+        .frame(maxWidth: .infinity)
     }
 
     private var header: some View {

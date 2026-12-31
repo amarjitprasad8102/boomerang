@@ -1,4 +1,11 @@
-# Boomerang 0.1.2 validation · build 7
+# Boomerang 0.1.3 validation · build 8
+
+- 61 offline Swift tests passed. The 13 new usage tests cover model IDs, costs by input type, cached tokens, transcription, duplicate reports, incomplete reports, very small amounts, saved totals and calendar boundaries.
+- The usage tab and rate table were rendered locally in a SwiftUI test harness with simulated data. The test exercised light and dark appearance, empty and populated totals, long model IDs and partial totals. No paid OpenAI requests were made to test the new meter.
+- Five browser tests and the portal production build passed. The signed release in Applications and a clean extraction of the Mac ZIP passed strict verification. Both bundles have the same contents.
+- This version estimates costs from OpenAI events. It does not reconcile against an account invoice or backfill past sessions.
+
+## Boomerang 0.1.2 validation · build 7
 
 - Release build succeeded with Apple Swift 6.4.4 and the installed macOS 26.5 SDK on Apple Silicon.
 - The packaged macOS application passes `codesign --verify --strict` and includes the Boomerang icon, textured cursor and privacy manifest. The installed preview and an independently extracted ZIP passed strict signature verification. The signing identity matches 0.1.1.

@@ -27,6 +27,16 @@ In **System Settings → Keyboard**, set **Press Fn / Globe key to → Do Nothin
 
 The AI session sends a screenshot on connection and **every 10 seconds**, plus conversational and post-action frames. It remains connected after finishing a task. Double Escape ends the session. Display sleep, Mac sleep and switching to another user also end it. Screenshots provide context; they do not authorize unrelated new tasks. The menu panel shows that API usage is active. Fn dictation uses on-device speech recognition and requires Speech Recognition permission and a supported local language. It does not spend OpenAI credits.
 
+## Model & Usage
+
+Click the Boomerang menu bar icon and select **Model & Usage**, or click the dollar amount in the active conversation bar. The tab shows the Realtime and transcription model IDs that OpenAI reports. When an ID is unavailable, Boomerang shows the configured model. If OpenAI returns an alias, the exact model snapshot may remain unknown.
+
+- **Session** shows estimated USD for the current session. Its total stays visible after disconnecting until you start another session.
+- **Today** and **This month** include Boomerang sessions tracked on this Mac since tracking began, using the Mac’s local calendar. They exclude other apps, other devices and command-line diagnostics.
+- **Tokens per $1** divides reported tokens by estimated USD. The result depends on the mix of text, images, audio, cached input, output and transcription. For example, 5,000 tokens costing $0.25 works out to 20,000 tokens per dollar for that mix.
+
+Boomerang calculates estimates locally from usage reports and [OpenAI’s published rates](https://developers.openai.com/api/docs/pricing.md). Missing usage details, interrupted reports or unknown prices can leave a partial total. Unpriced tokens may still incur charges. Check the [OpenAI usage dashboard](https://platform.openai.com/usage) for account-wide costs.
+
 ## What is implemented
 
 - OpenAI Realtime WebSocket connection with microphone input, live transcripts, text-only assistant replies and function tools.

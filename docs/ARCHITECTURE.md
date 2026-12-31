@@ -10,6 +10,9 @@ flowchart LR
     Capture -->|Every 10s and after actions| OpenAI[OpenAI Realtime]
     Audio --> OpenAI
     OpenAI -->|Streamed text| Bar[Conversation bar and captions]
+    OpenAI -->|Model IDs and token counts| Meter[Local usage meter]
+    Meter -->|Session estimate| Bar
+    Meter --> Tab[Model & Usage]
     OpenAI -->|Function calls| Agent
     Agent --> Tools[Mac mouse / keyboard / app tools]
     Agent <--> Bridge[Authenticated 127.0.0.1 bridge]
@@ -20,6 +23,10 @@ flowchart LR
 ```
 
 The app sends custom JSON function tools to OpenAI Realtime. It resamples mono PCM microphone chunks from 16kHz to 24kHz. Server VAD detects speech boundaries; response creation is coordinated with tool completion to avoid simultaneous responses. Realtime image inputs receive sampled screenshots. Only the most recent three standalone screenshot items are retained in the Realtime conversation; tool results and the rest of the session still contribute to context and billing.
+
+Each socket has a `UsageFeed` that reads model IDs and deduplicates response and transcription reports before the conversation filters out canceled replies or late transcripts. `UsageMeter` uses the reported model when available and falls back to the configured model. It applies the bundled [OpenAI rates](https://developers.openai.com/api/docs/pricing.md) when each report arrives, counting cached input once at its own rate. Missing reports or unsupported rates mark estimates as partial.
+
+The meter preserves session totals across automatic reconnects. Starting a new session resets that total. Local day and month totals roll over independently. Only the Mac assistant connects the feed to the meter, so command-line diagnostics and on-device dictation do not contribute.
 
 Each desktop action runs through Toolbox and Computer. Coordinates are normalized to 0–999 and mapped to the active display. User mouse events and posted agent events are distinguished by a private event tag. The orange cursor hides the normal cursor only during action execution and restores it afterward. An operating-system permission denial is surfaced through the setup UI or session error.
 

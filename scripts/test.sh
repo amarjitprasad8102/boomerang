@@ -9,4 +9,4 @@ args=()
 if [ -d "$frameworks/Testing.framework" ]; then
     args=(-Xswiftc -F -Xswiftc "$frameworks" -Xlinker -F -Xlinker "$frameworks" -Xlinker -rpath -Xlinker "$frameworks")
 fi
-swift test -c release -j 2 --build-system native -Xswiftc -module-cache-path -Xswiftc "$PWD/.build/TestingModuleCache" "${args[@]}" --filter 'LiveClientTests|LiveTests|KeysTests|KeyNameTests|TakeoverTests|HaltTests|BrowserBridgeTests|FunctionShortcutsTests'
+swift test -c release -j 2 --build-system native -Xswiftc -module-cache-path -Xswiftc "$PWD/.build/TestingModuleCache" "${args[@]}" --filter 'UsageTests|LiveClientTests|LiveTests|KeysTests|KeyNameTests|TakeoverTests|HaltTests|BrowserBridgeTests|FunctionShortcutsTests'
