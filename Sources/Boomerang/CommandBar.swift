@@ -40,6 +40,14 @@ final class CommandBar {
         override var canBecomeKey: Bool { true }
         // Escape is handled by FunctionShortcuts so the documented two-press stop works.
         override func cancelOperation(_ sender: Any?) {}
+
+        func place(_ size: CGSize) {
+            guard size.width > 0, size.height > 0,
+                  let area = (screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else { return }
+            let frame = CGRect(x: area.midX - size.width / 2, y: area.maxY - size.height - 5,
+                               width: size.width, height: size.height).integral
+            if self.frame != frame { setFrame(frame, display: true) }
+        }
     }
 
     private var window: Window?
@@ -47,14 +55,17 @@ final class CommandBar {
 
     func open<V: View>(_ view: V, focusSearch: Bool) {
         close()
-        let host = NSHostingView(rootView: view)
+        let window = Window(contentRect: .zero,
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        // Resize the actual panel when a reply arrives or dictation ends. A tall
+        // transparent window would otherwise swallow clicks on the app behind it.
+        let host = NSHostingView(rootView: view.fixedSize().onGeometryChange(for: CGSize.self) { $0.size } action: { [weak window] size in
+            DispatchQueue.main.async { window?.place(size) }
+        })
         let size = host.fittingSize
         host.sizingOptions = []
-        let screen = NSScreen.main ?? NSScreen.screens.first
-        let area = screen?.visibleFrame ?? .zero
-        let window = Window(contentRect: CGRect(x: area.midX - size.width / 2, y: area.maxY - size.height - 5, width: size.width, height: size.height),
-                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         window.contentView = host
+        window.place(size)
         window.isReleasedWhenClosed = false
         window.isOpaque = false
         window.backgroundColor = .clear
@@ -88,125 +99,170 @@ struct CommandBarView: View {
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    private var failure: String? {
+        if case .failed(let message) = agent.phase { return message }
+        return nil
+    }
+
     private var activeLabel: String {
-        if dictation.isListening { return "Dictating" }
         switch agent.phase {
-        case .connecting: return "Connecting to OpenAI"
+        case .connecting: return agent.activityText == "Connecting" ? "Connecting to OpenAI…" : agent.activityText
         case .ready: return agent.activityText
-        case .failed(let message): return message
-        case .off, .disconnected: return "Ready when you are"
+        case .failed: return "Boomerang needs attention"
+        case .off, .disconnected: return "Ready"
         }
     }
 
-    private var isActive: Bool { agent.isOnCall || dictation.isListening }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 10) {
-                Button(action: expand) {
-                    PointerShape().fill(Brand.gradient)
-                        .frame(width: 25, height: 19)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("Open Boomerang")
-                .accessibilityLabel("Open Boomerang controls")
-
-                if agent.isOnCall {
+        Group {
+            if dictation.isListening {
+                HStack(spacing: 10) {
                     AnimatedWaveform().frame(width: 27, height: 22)
-                } else {
-                    Circle().fill(isActive ? Brand.blue : Brand.cyan).frame(width: 8, height: 8)
+                    Text("Dictating").font(.system(size: 13, weight: .semibold))
+                    Text("Tap Fn to insert").font(.system(size: 12)).foregroundStyle(.secondary)
+                    stopButton
                 }
-                Text(activeLabel)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.94))
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                if agent.isOnCall || dictation.isListening {
-                    Button(action: stop) {
-                        Image(systemName: "stop.fill")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 27, height: 27)
-                            .background(Circle().fill(.white.opacity(0.14)))
-                    }
-                    .buttonStyle(.plain)
-                    .help("Stop and return to Boomerang. Escape twice also stops.")
-                    .accessibilityLabel("Stop and return to Boomerang")
-                }
-            }
-
-            if !agent.userText.isEmpty || !agent.assistantText.isEmpty {
-                VStack(alignment: .leading, spacing: 3) {
-                    if !agent.userText.isEmpty {
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text("YOU").font(.system(size: 9, weight: .bold)).foregroundStyle(Brand.cyan)
-                            Text(agent.userText).font(.system(size: 11)).foregroundStyle(.white.opacity(0.64)).lineLimit(1)
-                        }
-                    }
-                    if !agent.assistantText.isEmpty {
-                        Text(agent.assistantText)
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(.white)
-                            .lineLimit(2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentTransition(.opacity)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                            .accessibilityLabel("Boomerang reply. \(agent.assistantText)")
-                    } else if agent.isOnCall {
-                        Text("Waiting for your reply…")
-                            .font(.system(size: 11)).foregroundStyle(.white.opacity(0.5))
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .animation(.spring(duration: 0.24), value: agent.assistantText)
+                .padding(.horizontal, 14)
+                .frame(height: 48)
+                .bubble(cornerRadius: 24)
             } else {
-                Text(isActive ? "Speak or type a request. Replies appear here." : "Speak or type to start. Replies stay on screen as text.")
-                    .font(.system(size: 11)).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
-            }
-
-            HStack(spacing: 10) {
-                TextField(isActive ? "Reply or give Boomerang another task…" : "Ask Boomerang…", text: $text)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 14))
-                    .focused($focused)
-                    .onSubmit(send)
-                    .onAppear {
-                        guard autoFocus, !didFocus else { return }
-                        didFocus = true
-                        focused = true
+                VStack(alignment: .leading, spacing: 9) {
+                    if agent.isOnCall || failure != nil { status }
+                    if let failure {
+                        readout(failure, isError: true)
+                    } else if agent.isOnCall {
+                        conversation
                     }
-                    .accessibilityLabel("Ask Boomerang")
-
-                Button(action: trimmed.isEmpty ? microphoneAction : send) {
-                    Image(systemName: trimmed.isEmpty ? (agent.isOnCall && agent.quiet ? "mic.slash.fill" : "mic.fill") : "arrow.up")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 32, height: 32)
-                        .background(Circle().fill(Brand.blue))
+                    HStack(spacing: 10) {
+                        if !agent.isOnCall && failure == nil { menuButton }
+                        composer
+                    }
                 }
-                .buttonStyle(.plain)
-                .help(trimmed.isEmpty ? (agent.isOnCall ? "Toggle microphone" : "Start listening") : "Send to Boomerang")
-                .accessibilityLabel(trimmed.isEmpty ? (agent.isOnCall ? "Toggle microphone" : "Start listening") : "Send to Boomerang")
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .frame(width: agent.isOnCall || failure != nil ? 484 : 396)
+                .bubble(cornerRadius: 23)
             }
-            .padding(.horizontal, 11)
-            .frame(height: 42)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.085)))
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 13)
-        .frame(width: 520, height: 148, alignment: .topLeading)
-        .bubble(cornerRadius: 23)
+        .foregroundStyle(.white)
         .padding(12)
     }
 
+    private var menuButton: some View {
+        Button(action: expand) {
+            PointerShape().fill(Brand.gradient)
+                .frame(width: 25, height: 19)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Open Boomerang")
+        .accessibilityLabel("Open Boomerang controls")
+    }
+
+    private var stopButton: some View {
+        Button(action: stop) {
+            Image(systemName: "stop.fill")
+                .font(.system(size: 10, weight: .bold))
+                .frame(width: 27, height: 27)
+                .background(Circle().fill(.white.opacity(0.14)))
+        }
+        .buttonStyle(.plain)
+        .help(dictation.isListening ? "Cancel dictation" : "Stop Boomerang or press Escape twice")
+        .accessibilityLabel(dictation.isListening ? "Cancel dictation" : "Stop Boomerang")
+    }
+
+    private var status: some View {
+        HStack(spacing: 10) {
+            menuButton
+            if failure != nil {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Brand.cyan)
+            } else if agent.quiet {
+                Image(systemName: "mic.slash.fill").foregroundStyle(Brand.cyan)
+            } else {
+                AnimatedWaveform().frame(width: 27, height: 22)
+            }
+            Text(activeLabel).font(.system(size: 13, weight: .semibold))
+            Spacer(minLength: 4)
+            if agent.isOnCall { stopButton }
+        }
+        .frame(minHeight: 27)
+    }
+
+    @ViewBuilder private var conversation: some View {
+        if !agent.userText.isEmpty {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("YOU").font(.system(size: 10, weight: .bold)).foregroundStyle(Brand.cyan)
+                Text(agent.userText).font(.system(size: 12)).foregroundStyle(.white.opacity(0.72))
+                    .lineLimit(1).help(agent.userText)
+            }
+        }
+        if !agent.assistantText.isEmpty {
+            readout(agent.assistantText, isError: false)
+        } else if !agent.userText.isEmpty && (agent.activityText == "Thinking" || agent.phase == .connecting) {
+            Text("Waiting for Boomerang…")
+                .font(.system(size: 12)).foregroundStyle(.white.opacity(0.7))
+        }
+    }
+
+    private func readout(_ message: String, isError: Bool) -> some View {
+        ScrollView(.vertical) {
+            Text(verbatim: message)
+                .font(.system(size: 14, weight: .medium))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.trailing, 10)
+                .accessibilityLabel(isError ? "Error. \(message)" : "Boomerang reply. \(message)")
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(height: 76)
+    }
+
+    private var actionLabel: String {
+        if !trimmed.isEmpty { return "Send to Boomerang" }
+        if !agent.isOnCall { return "Start listening" }
+        return agent.quiet ? "Unmute microphone" : "Mute microphone"
+    }
+
+    private var composer: some View {
+        HStack(spacing: 10) {
+            TextField(agent.isOnCall ? "Reply or give another task…" : "Ask Boomerang…", text: $text)
+                .textFieldStyle(.plain)
+                .font(.system(size: 14))
+                .focused($focused)
+                .onSubmit(send)
+                .onAppear {
+                    guard autoFocus, !didFocus else { return }
+                    didFocus = true
+                    focused = true
+                }
+                .onChange(of: focused) { _, editing in
+                    if editing && agent.isOnCall { agent.pauseForTyping() }
+                }
+                .accessibilityLabel("Ask Boomerang")
+            Button(action: trimmed.isEmpty ? microphoneAction : send) {
+                Image(systemName: trimmed.isEmpty ? (agent.isOnCall && agent.quiet ? "mic.slash.fill" : "mic.fill") : "arrow.up")
+                    .font(.system(size: 13, weight: .bold))
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(Brand.blue))
+            }
+            .buttonStyle(.plain)
+            .help(actionLabel)
+            .accessibilityLabel(actionLabel)
+        }
+        .padding(.horizontal, 9)
+        .frame(height: 42)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.085)))
+    }
+
     private func send() {
-        guard !trimmed.isEmpty else { return }
+        guard !dictation.isListening, !trimmed.isEmpty else { return }
         submit(trimmed)
         text = ""
     }
 
     private func microphoneAction() {
+        guard !dictation.isListening else { return }
         if agent.isOnCall { agent.setQuiet(!agent.quiet) }
         else { connect() }
     }

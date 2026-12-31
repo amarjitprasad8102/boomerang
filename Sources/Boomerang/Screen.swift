@@ -113,6 +113,9 @@ enum Screen {
     @MainActor private static var filters: [CGDirectDisplayID: (filter: SCContentFilter, bounds: CGRect)] = [:]
 
     @MainActor private static func picture(of display: CGDirectDisplayID, area: CGRect? = nil, maxSide: CGFloat, showsCursor: Bool) async throws -> CGImage {
+        guard CGDisplayIsAsleep(display) == 0 else {
+            throw ActionError("The display is asleep. Wake and unlock your Mac, then reconnect.")
+        }
         let bounds = CGDisplayBounds(display), area = area ?? bounds
         func take(_ filter: SCContentFilter) async throws -> CGImage {
             let scale = min(CGFloat(filter.pointPixelScale), maxSide / max(area.width, area.height))
@@ -127,7 +130,7 @@ enum Screen {
 
         filters[display] = nil
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        guard let shareable = content.displays.first(where: { $0.displayID == display }) else { throw ActionError("No display to capture") }
+        guard let shareable = content.displays.first(where: { $0.displayID == display }) else { throw ActionError("The display is unavailable. Unlock your Mac and check the connected display, then reconnect.") }
         let own = content.applications.filter { $0.processID == getpid() }
         let filter = SCContentFilter(display: shareable, excludingApplications: own, exceptingWindows: [])
         // Without a window on screen Boomerang isn't listed, and one opened later would show up.

@@ -5,10 +5,11 @@ flowchart LR
     Fn[Fn key] --> Dictation[On-device Speech recognizer]
     Dictation --> Caret[Focused text selection]
     CtrlFn[Control–Fn] --> Agent[Mac session controller]
-    Agent --> Audio[Microphone / speaker]
+    Agent --> Audio[Microphone when enabled]
     Agent --> Capture[ScreenCaptureKit + Accessibility]
     Capture -->|Every 10s and after actions| OpenAI[OpenAI Realtime]
-    Audio <--> OpenAI
+    Audio --> OpenAI
+    OpenAI -->|Streamed text| Bar[Conversation bar and captions]
     OpenAI -->|Function calls| Agent
     Agent --> Tools[Mac mouse / keyboard / app tools]
     Agent <--> Bridge[Authenticated 127.0.0.1 bridge]
@@ -26,4 +27,4 @@ Fn dictation is independent of OpenAI and does not take screenshots. It captures
 
 The Chrome bridge is a local HTTP listener bound to loopback, started by the user. Requests require a random pairing code. The extension retains the code in session storage and polls only while its side panel has an enabled tab. Browser action execution is limited to four named operations; it cannot execute arbitrary model-produced JavaScript. The OpenAI API key never enters Chrome.
 
-The app uses developer-controlled native execution, so it is intended for direct notarized macOS distribution. Signing and notarization need publisher-owned credentials; the local development build is ad-hoc signed. The project does not claim a sandboxed Mac App Store approval path.
+The app uses developer-controlled native execution, so it is intended for direct notarized macOS distribution. Signing and notarization need publisher-owned credentials; the local development build uses a project-local self-signed certificate. The project does not claim a sandboxed Mac App Store approval path.

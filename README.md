@@ -4,8 +4,8 @@ A native macOS computer-use assistant powered by your OpenAI API key. Talk or ty
 
 ## Start on your Mac
 
-1. Open the packaged **Boomerang.app** beside this source folder.
-2. Enter your OpenAI API key in the setup window. It is checked against the selected model and saved to **macOS Keychain**, under `com.boomerang.app`. API usage is billed to your OpenAI account.
+1. Open **Boomerang** in Applications. For a new installation, unzip the [Mac preview](https://boomerang.corevia.in/downloads/Boomerang-Mac.zip) and move **Boomerang.app** to Applications before opening it. Use the same copy each time.
+2. If Boomerang offers **Unlock saved key**, click it and approve the macOS Keychain dialog. Only enter your Mac login password in the system dialog. Otherwise, enter your OpenAI API key in the setup window when requested. It is checked against the selected model and saved to **macOS Keychain**, under `com.boomerang.app`. API usage is billed to your OpenAI account.
 3. Grant Microphone, Screen Recording and Accessibility permissions when macOS asks. If Boomerang is missing from Screen & System Audio Recording, the setup window offers a draggable app card. The supported fallback is **+**, choose Boomerang, and turn on its switch. You can copy the app location from the card and use **Command–Shift–G** in the picker.
 4. After setup, a compact Boomerang bar sits just below the menu bar near the notch. Press **Control–Fn** to start an AI session or **Fn** to dictate into the focused text field. The bar shows animated waves while listening or working. Click its boomerang mark, or the menu bar icon, to open the full controls. Press **Esc twice within one second** to stop and return to the full Boomerang panel.
 5. Start with a harmless task, such as “Open Calculator and calculate 12 times 8.” Watch the result before trying consequential work.
@@ -21,11 +21,11 @@ The current development build is signed with a local self-signed certificate, no
 | Esc twice within one second | Stop dictation/actions, close OpenAI, cancel screen uploads and open the full Boomerang panel. |
 | Option–Shift–Space | Focus the compact search bar. |
 
-The idle compact bar accepts typed tasks. Press Return or its send button to connect and submit the request. Its microphone starts the live AI session. Clicking the boomerang mark expands the full settings panel. The floating bar stays visible while Boomerang runs and does not start an AI session on its own.
+The idle compact bar accepts typed tasks. Press Return or its send button to connect with the microphone muted and submit the request. Click the mic button or press Control–Fn for voice input. Replies appear as text. Clicking the boomerang mark expands the full settings panel. The floating bar stays visible while Boomerang runs and does not start an AI session on its own.
 
 In **System Settings → Keyboard**, set **Press Fn / Globe key to → Do Nothing** to avoid Apple's built-in Fn shortcut. Some external keyboards do not expose their Fn key; use the menu controls in that case.
 
-The AI session sends a screenshot on connection and **every 10 seconds**, plus conversational and post-action frames. It remains connected after finishing a task, until you disconnect. Screenshots provide context; they do not authorize unrelated new tasks. The menu panel shows that API usage is active. Fn dictation uses on-device speech recognition and requires Speech Recognition permission and a supported local language. It does not spend OpenAI credits.
+The AI session sends a screenshot on connection and **every 10 seconds**, plus conversational and post-action frames. It remains connected after finishing a task. Double Escape ends the session. Display sleep, Mac sleep and switching to another user also end it. Screenshots provide context; they do not authorize unrelated new tasks. The menu panel shows that API usage is active. Fn dictation uses on-device speech recognition and requires Speech Recognition permission and a supported local language. It does not spend OpenAI credits.
 
 ## What is implemented
 
@@ -71,7 +71,19 @@ defaults write com.boomerang.app openaiModel -string gpt-realtime
 
 Restart the app after changing the model. This is a custom function-tool desktop controller; it does not use the separate Responses API computer tool.
 
-For offline protocol, keyboard and interruption checks:
+## Troubleshooting
+
+If OpenAI rejects the session, read the error in the bar. Check the API project if you see a key, access or billing error. A temporary network failure gets up to three automatic retries. A rejected configuration stops immediately.
+
+This optional diagnostic uses the saved key, connects to OpenAI and submits a blank image. It never activates the microphone, captures a screen or runs computer actions. By default, it requests no model reply.
+
+```sh
+/Applications/Boomerang.app/Contents/MacOS/Boomerang --check-connection
+```
+
+Add `--unlock` to permit a macOS Keychain prompt. Add `--test-reply` only if you intend to request one short, billable text response. The diagnostic disables model tools for that request. If a display check fails during a local test, wake and unlock the Mac and confirm that Screen Recording is enabled.
+
+Run the offline protocol, keyboard and interruption checks with the following command.
 
 ```sh
 bash scripts/test.sh

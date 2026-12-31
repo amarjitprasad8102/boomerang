@@ -4,6 +4,10 @@ import Combine
 @main
 enum Main {
     @MainActor static func main() {
+        if CommandLine.arguments.contains("--check-connection") {
+            ConnectionCheck.run()
+            return
+        }
         let delegate = AppDelegate()
         let app = NSApplication.shared
         app.delegate = delegate
@@ -26,6 +30,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var phaseWatcher: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Do not keep a billed session running while the computer is asleep or inactive.
+        for notification in [NSWorkspace.screensDidSleepNotification, NSWorkspace.willSleepNotification,
+                             NSWorkspace.sessionDidResignActiveNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: notification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.dictation.cancel()
+                    self?.agent.stop()
+                }
+            }
+        }
         functionKeys = FunctionShortcuts()
         functionKeys?.onAction = { [weak self] action in
             guard let self else { return }
@@ -37,7 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .assistant:
                 self.dictation.cancel()
                 if !self.agent.isOnCall { self.begin(startAI: true) }
-                else { self.showCompactBar(focusSearch: false) }
+                else { self.agent.setQuiet(false); self.showCompactBar(focusSearch: false) }
             case .stop:
                 self.dictation.cancel()
                 self.agent.stop()
@@ -63,7 +77,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         hotKey = HotKey { [weak self] in MainActor.assumeIsolated { self?.toggleBar() } }
         agent.onKeyRejected = { [weak self] reason in self?.askForKey(error: reason) }
-        begin()
+        Task { [weak self] in
+            await Settings.restoreKey(interactive: false)
+            guard let self, !self.agent.isOnCall, !self.dictation.isListening else { return }
+            self.begin()
+        }
     }
 
     /// The portal opens Boomerang with a one-time account-link code.
@@ -98,25 +116,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) { dictation.cancel(); agent.stop(); BrowserBridge.shared.stop() }
 
     /// Finish setup whenever Boomerang opens. Start a billed AI session only after explicit activation.
-    private func begin(startAI: Bool = false) {
-        guard Permissions.allGranted else { return askForPermissions() }
+    private func begin(startAI: Bool = false, typed: Bool = false) {
         guard Settings.apiKey != nil else { return askForKey() }
+        guard Permissions.allGranted else { return askForPermissions() }
         setup.close()
         functionKeys?.install()
         dictation.cancel()
-        if startAI { agent.start(announce: settingUp) }
+        if startAI { agent.start(announce: settingUp, muted: typed) }
         showCompactBar(focusSearch: false)
         settingUp = false
     }
 
     private func askForKey(error: String? = nil) {
         settingUp = true
+        agent.stop()
+        dictation.cancel()
+        panel.close()
         bar.close()
         setup.show(APIKeyView(initialError: error) { [weak self] in self?.begin() })
     }
 
     private func askForPermissions() {
         settingUp = true
+        agent.stop()
+        dictation.cancel()
+        panel.close()
+        bar.close()
         setup.show(PermissionsView { [weak self] in self?.begin() })
     }
 
@@ -150,7 +175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func runCommand(_ text: String) {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        if !agent.isOnCall { begin(startAI: true) }
+        if !agent.isOnCall { begin(startAI: true, typed: true) }
         guard agent.isOnCall else { return }
         agent.pauseForTyping()
         agent.submit(text)

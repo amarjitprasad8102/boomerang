@@ -136,6 +136,15 @@ struct APIKeyView: View {
     var body: some View {
         SetupPage(step: 1, title: "Meet Boomerang", subtitle: "Talk or type to control your Mac.\nConnect your OpenAI API key to begin.") {
             VStack(spacing: 12) {
+                if Settings.keyLocked {
+                    Button("Unlock saved key", action: unlock)
+                        .buttonStyle(PrimaryButton())
+                        .disabled(checking)
+                    Text("Enter your Mac login password only in the macOS dialog. Choose Always Allow if you trust this copy of Boomerang.")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("Or replace the saved key").font(.caption)
+                }
                 HStack(spacing: 9) {
                     Image(systemName: "key.fill").foregroundStyle(.secondary)
                     SecureField("Paste your OpenAI API key", text: $key)
@@ -173,7 +182,19 @@ struct APIKeyView: View {
                 .font(.system(size: 12)).foregroundStyle(.secondary).padding(.top, 4)
             }
         }
-        .onAppear { focused = true }
+        .onAppear { focused = !Settings.keyLocked }
+    }
+
+    private func unlock() {
+        guard !checking else { return }
+        checking = true
+        error = nil
+        Task {
+            await Settings.restoreKey(interactive: true)
+            checking = false
+            if Settings.apiKey != nil { onSaved() }
+            else { error = "Couldn’t access the saved key. Retry or enter an OpenAI API key below." }
+        }
     }
 
     private func save() {
@@ -182,11 +203,11 @@ struct APIKeyView: View {
         error = nil
         let candidate = trimmed
         Task {
+            defer { checking = false }
             let problem = await LiveClient.checkKey(candidate)
-            checking = false
             if let problem {
                 error = problem
-            } else if Settings.saveAPIKey(candidate) {
+            } else if await Settings.saveAPIKey(candidate) {
                 onSaved()
             } else {
                 error = "Couldn't save the key to the Keychain."

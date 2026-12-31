@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import LocalAuthentication
 
 /// User preferences. The API key lives in the Keychain, everything else in UserDefaults.
 enum Settings {
@@ -20,31 +21,60 @@ enum Settings {
         kSecAttrAccount as String: "openai-api-key",
     ]
 
-    /// Cache the lookup attempt as well as its result. If the user denies or cancels
-    /// the macOS Keychain prompt, repeated UI checks must not reopen it in the same launch.
-    private static let keyLock = NSLock()
-    private static var cachedKey: String?
-    private static var hasLookedUpKeychain = false
+    // UI checks only consult memory. Keychain prompts can wait indefinitely.
+    @MainActor private(set) static var apiKey: String?
+    @MainActor private(set) static var keyLocked = false
+    private static let keyQueue = DispatchQueue(label: "com.boomerang.keychain", qos: .userInitiated)
 
-    static var apiKey: String? {
-        keyLock.lock()
-        defer { keyLock.unlock() }
-        guard !hasLookedUpKeychain else { return cachedKey }
-        hasLookedUpKeychain = true
-        var query = keyQuery
-        query[kSecReturnData as String] = true
-        var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-              let data = item as? Data,
-              let key = String(data: data, encoding: .utf8), !key.isEmpty
-        else { return nil }
-        cachedKey = key
-        return key
+    @MainActor
+    static func restoreKey(interactive: Bool) async {
+        guard apiKey == nil else { return }
+        let (key, status): (String?, OSStatus) = await withCheckedContinuation { continuation in
+            keyQueue.async { continuation.resume(returning: readKey(interactive: interactive)) }
+        }
+        if apiKey == nil {
+            apiKey = key
+            keyLocked = key == nil && status != errSecItemNotFound
+        }
     }
 
-    static func saveAPIKey(_ key: String) -> Bool {
-        keyLock.lock()
-        defer { keyLock.unlock() }
+    /// Existing installations use the login Keychain, which can ignore LAContext.
+    /// Suppress optional prompts only during the startup lookup, restoring the previous
+    /// setting before any explicit user request on the same serial queue.
+    private static func readKey(interactive: Bool) -> (String?, OSStatus) {
+        var query = keyQuery
+        query[kSecReturnData as String] = true
+        var wasAllowed = DarwinBoolean(false)
+        if !interactive {
+            let context = LAContext()
+            context.interactionNotAllowed = true
+            query[kSecUseAuthenticationContext as String] = context
+            guard SecKeychainGetUserInteractionAllowed(&wasAllowed) == errSecSuccess,
+                  SecKeychainSetUserInteractionAllowed(false) == errSecSuccess else {
+                return (nil, errSecInteractionNotAllowed)
+            }
+        }
+        defer { if !interactive { SecKeychainSetUserInteractionAllowed(wasAllowed.boolValue) } }
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        guard status == errSecSuccess, let data = item as? Data,
+              let key = String(data: data, encoding: .utf8), !key.isEmpty else { return (nil, status) }
+        return (key, status)
+    }
+
+    @MainActor
+    static func saveAPIKey(_ key: String) async -> Bool {
+        let saved = await withCheckedContinuation { continuation in
+            keyQueue.async { continuation.resume(returning: storeKey(key)) }
+        }
+        if saved {
+            apiKey = key
+            keyLocked = false
+        }
+        return saved
+    }
+
+    private static func storeKey(_ key: String) -> Bool {
         let attributes: [String: Any] = [
             kSecValueData as String: Data(key.utf8),
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
@@ -57,8 +87,6 @@ enum Settings {
         } else if status != errSecSuccess {
             return false
         }
-        cachedKey = key
-        hasLookedUpKeychain = true
         return true
     }
 }

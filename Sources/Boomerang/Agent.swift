@@ -83,7 +83,6 @@ final class Agent: ObservableObject {
     /// Typed while the connection wasn't up yet.
     private var typedText: String?
 
-    private var heardIsOld = true
     private var saidIsOld = true
     private var announceReady = false
 
@@ -106,14 +105,14 @@ final class Agent: ObservableObject {
     // MARK: Lifecycle
 
     /// Starts a call. `announce` says so under the cursor once it is up, for the first run.
-    func start(announce: Bool = false) {
+    func start(announce: Bool = false, muted: Bool = false) {
         guard Settings.apiKey != nil else { return }
         stop()
         screensSent = 0
         lastScreenSent = nil
         announceReady = announce
         watchUser()
-        startMic()
+        if muted { beQuiet() } else { startMic() }
         stayAwake()
         failedAttempts = 0
         connect()
@@ -229,7 +228,7 @@ final class Agent: ObservableObject {
         let wantsMouse = !isMove || takeover.moved(x: event.deltaX, y: event.deltaY, at: event.timestamp)
         guard wantsMouse, taskRunning, halt.reason == nil,
               Takeover.isPossible(usedHands: usedHands, isWorking: worker != nil || !queue.isEmpty,
-                                  isTalking: audio.isPlaying || Date().timeIntervalSince(saidAt) < 1) else { return }
+                                  isTalking: Date().timeIntervalSince(saidAt) < 1) else { return }
         log.info("user took the mouse")
         interruptByUser(.mouse)
         // Not over a reply that is still being read.
@@ -246,6 +245,9 @@ final class Agent: ObservableObject {
     /// A typed request. One made while connecting goes out as soon as the call is up.
     func submit(_ text: String) {
         guard isOnCall else { return }
+        if taskRunning { interruptByUser(.typing) }
+        client?.cancelResponse()
+        saidIsOld = true
         userText = text
         assistantText = ""
         activityText = "Thinking"
@@ -253,18 +255,18 @@ final class Agent: ObservableObject {
         if phase == .ready { sendTyped() }
     }
 
-    private func sendTyped() {
+    private func sendTyped(freshScreen: Bool = false) {
         let client = client
         Task {
             // A task stopped for this still has to report back first.
             await worker?.value
-            await sendFrame()
+            guard self.client === client, phase == .ready else { return }
+            if !freshScreen { await sendFrame() }
             guard self.client === client, phase == .ready, let text = typedText else { return }
             typedText = nil
             halt.end()
             heardText = text
-            heardIsOld = false
-            audio.stopPlayback()
+            activityText = "Thinking"
             client?.sendText(text)
         }
     }
@@ -307,17 +309,17 @@ final class Agent: ObservableObject {
         BrowserBridge.shared.cancelPending()
         client?.close()
         client = nil
+        capturing = false
+        cancelledCalls.removeAll()
         queue = []
         worker?.cancel()
         isWorking = false
         taskRunning = false
         halt = Halt()
         toolbox.computer.releaseAll()
-        audio.stopPlayback()
         reconnectWhenIdle = false
         hangUpAfterReply = false
         // Whatever comes next is a new exchange, even if the last one was cut short.
-        heardIsOld = true
         saidIsOld = true
     }
 
@@ -341,38 +343,23 @@ final class Agent: ObservableObject {
         stop()
         phase = .failed(message)
         activityText = "Needs attention"
-        waitForWakeWord()
         overlay.showCaption(message, for: 10)
     }
 
     private func connectionClosed(_ failure: LiveFailure) {
-        let wasReady = phase == .ready
-        log.error("OpenAI session closed")
+        log.error("OpenAI session closed: \(failure.kind.rawValue, privacy: .public) \(failure.code, privacy: .public) \(failure.parameter, privacy: .public)")
         dropConnection()
-        if failure.kind == .modalityRefused {
-            fail("This OpenAI model did not accept text-only replies. Choose a Realtime model that supports text output.")
-            return
-        }
-        if failure.needsUser {
+        resumeHandle = nil
+        failedAttempts += 1
+        guard let delay = failure.retryDelay(after: failedAttempts) else {
             fail(failure.message)
             if failure.kind == .invalidKey { onKeyRejected?(failure.message) }
             return
         }
-        // A stale resume handle fails setup; the next try starts a fresh conversation.
-        if !wasReady { resumeHandle = nil }
-        failedAttempts += 1
-        if failure.kind == .unknown, failedAttempts >= 5 {
-            fail(failure.detail.isEmpty ? "OpenAI keeps closing the session. Check the key's plan in OpenAI Platform." : failure.detail)
-            return
-        }
         phase = .connecting
-        // The routine 10-minute reconnect takes a second and stays invisible; a call that
-        // is really gone takes the pointer with it.
-        if failedAttempts == 2 {
-            overlay.hidePointer()
-            overlay.showCaption(failure.message, for: 6)
-        }
-        let delay = failedAttempts == 1 ? 0.3 : min(30, pow(2, Double(failedAttempts - 1)))
+        activityText = "Reconnecting in \(Int(delay))s…"
+        overlay.hidePointer()
+        overlay.showCaption(activityText, for: delay)
         reconnectTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(delay * 1e9))
             guard !Task.isCancelled else { return }
@@ -381,7 +368,7 @@ final class Agent: ObservableObject {
     }
 
     private func reconnectIfDue() {
-        guard reconnectWhenIdle, phase == .ready, worker == nil, queue.isEmpty, !audio.isPlaying,
+        guard reconnectWhenIdle, phase == .ready, worker == nil, queue.isEmpty,
               Date().timeIntervalSince(lastSpeechAt) > 2 else { return }
         connect()
     }
@@ -391,36 +378,33 @@ final class Agent: ObservableObject {
     private func handle(_ event: LiveEvent) {
         switch event {
         case .ready:
-            phase = .ready
-            activityText = quiet ? "Mic off" : "Listening"
-            overlay.show()
-            startScreenTimer()
-            Task { await sendFrame(force: true) }
-            if announceReady {
-                announceReady = false
-                overlay.showCaption("Ready. Ctrl–Fn starts AI. Esc twice disconnects.", for: 5)
-            }
-            if startedFresh { client?.sendHistory(history) }
-            if wasCalled, !wake.heardMore, Date().timeIntervalSince(lastSpeechAt) > 0.5 {
-                // A name alone has no language, and from its sound OpenAI picks one at random.
-                pending = []
-                client?.sendText("(The user called you by your name and is waiting. Reply with exactly \"Yes?\" and nothing else.)")
-            }
-            wasCalled = false
-            wake.reset()
-            if !pending.isEmpty {
-                Task {
-                    await sendFrame()
-                    let waiting = pending
-                    pending = []
-                    waiting.forEach(transmit)
-                }
-            }
-            if typedText != nil { sendTyped() }
-            let current = client
+            guard let current = client, phase == .connecting else { return }
+            if startedFresh { current.sendHistory(history) }
+            // Keep speech and typed input queued until the screen is in the conversation.
             Task { [weak self] in
-                // Only a connection that lasts clears the failure count, or a
-                // session that dies right after setup would be retried at full speed.
+                guard let self, self.client === current else { return }
+                await self.sendFrame(force: true, initial: true)
+                guard self.client === current, self.phase == .connecting else { return }
+                self.phase = .ready
+                self.activityText = self.quiet ? "Mic off" : "Listening"
+                self.overlay.show()
+                self.startScreenTimer()
+                if self.announceReady {
+                    self.announceReady = false
+                    self.overlay.showCaption("Ready. Ctrl–Fn starts AI. Esc twice disconnects.", for: 5)
+                }
+                if self.wasCalled, !self.wake.heardMore, Date().timeIntervalSince(self.lastSpeechAt) > 0.5 {
+                    self.pending = []
+                    current.sendText("(The user called you by your name and is waiting. Reply with exactly \"Yes?\" and nothing else.)")
+                }
+                self.wasCalled = false
+                self.wake.reset()
+                let waiting = self.pending
+                self.pending = []
+                waiting.forEach(self.transmit)
+                if self.typedText != nil { self.sendTyped(freshScreen: true) }
+            }
+            Task { [weak self, weak current] in
                 try? await Task.sleep(nanoseconds: 30_000_000_000)
                 guard let self, let current, self.client === current else { return }
                 self.failedAttempts = 0
@@ -431,23 +415,19 @@ final class Agent: ObservableObject {
             assistantText = Overlay.tail(saidText, limit: 1200)
             activityText = "Replying"
             saidAt = Date()
-            heardIsOld = true
             overlay.showCaption(saidText)
         case .inputText(let text):
-            heardText = heardIsOld ? text : heardText + text
-            heardIsOld = false
-            userText = heardText
+            // Transcription is asynchronous and can finish after the answer.
+            heardText = text
+            userText = text
+        case .speechCommitted:
+            halt.end()
+            heardText = ""
+            userText = ""
             assistantText = ""
             activityText = "Thinking"
-            halt.heardWords(at: Self.now)
-            // Speech too quiet for the local detector still deserves a fresh look.
-            if worker == nil, Date().timeIntervalSince(lastFrameAt) > 2 { sendFrameSoon() }
         case .interrupted:
-            halt.stop(.escape, calls: (running + queue.joined()).map(\.id), at: Self.now)
-            worker?.cancel()
-            BrowserBridge.shared.cancelPending()
-            if worker == nil { taskRunning = false }
-            audio.stopPlayback()
+            stopActions(.escape)
             overlay.hideCaption()
             assistantText = ""
             activityText = quiet ? "Mic off" : "Listening"
@@ -457,7 +437,6 @@ final class Agent: ObservableObject {
                 history = (history + [Exchange(heard: heardText, said: saidText)]).suffix(12)
             }
             saidIsOld = true
-            heardIsOld = true
             if worker == nil, queue.isEmpty {
                 taskRunning = false
                 halt.end()
@@ -466,11 +445,10 @@ final class Agent: ObservableObject {
             }
             activityText = quiet ? "Mic off" : "Listening"
             overlay.hideCaption(after: min(15, 3 + Double(saidText.count) * 0.05))
-            if hangUpAfterReply { hangUpOnceQuiet() }
+            if hangUpAfterReply { finishHangUp() }
         case .toolCalls(let calls):
             activityText = "Working"
             saidIsOld = true
-            heardIsOld = true
             if !taskRunning {
                 taskRunning = true
                 usedHands = false
@@ -508,8 +486,7 @@ final class Agent: ObservableObject {
         if detector.isSpeech {
             lastSpeechAt = Date()
             halt.userIsSpeaking()
-            // Screenshots go out only while someone talks and after actions, not
-            // around the clock: cheaper, and the idle screen stays private.
+            // Also refresh on speech between the ten-second screen updates.
             if worker == nil { sendFrameSoon() }
         }
         updateMood()
@@ -544,24 +521,35 @@ final class Agent: ObservableObject {
         screenTimer = timer
     }
 
-    private func sendFrame(force: Bool = false) async {
-        guard phase == .ready, !capturing else { return }
-        guard Permissions.screen else { fail("Screen Recording permission was removed. Re-enable it in Privacy & Security before reconnecting."); return }
-        let currentClient = client
+    private func sendFrame(force: Bool = false, initial: Bool = false) async {
+        guard (phase == .ready || initial), !capturing, let current = client, current.isReady else { return }
+        guard Permissions.screen else {
+            fail("Screen Recording permission was removed. Enable it in Privacy & Security before reconnecting.")
+            return
+        }
         capturing = true
-        defer { capturing = false }
-        // A tool call that started meanwhile brings its own, newer screenshot.
-        guard let frame = try? await Screen.capture(), phase == .ready, self.client === currentClient, force || worker == nil else { return }
+        defer { if client === current { capturing = false } }
+        let frame: Frame
+        do {
+            frame = try await Screen.capture()
+        } catch {
+            guard client === current else { return }
+            fail((error as? ActionError)?.errorDescription ?? "Screen capture failed. Check Screen Recording permission, then reopen Boomerang.")
+            return
+        }
+        guard client === current, force || worker == nil else { return }
+        guard let jpeg = try? frame.jpeg() else {
+            fail("Couldn’t capture the display. Check Screen Recording permission, then quit and reopen Boomerang.")
+            return
+        }
         toolbox.bounds = frame.bounds
         lastFrameAt = Date()
-        // The same picture again would only add tokens that every later turn pays for.
         let fingerprint = frame.fingerprint
         guard force || Frame.changed(fingerprint, sentFingerprint) else { return }
         sentFingerprint = fingerprint
-        if let jpeg = try? frame.jpeg() {
-            client?.sendFrame(jpeg)
-            screensSent += 1; lastScreenSent = Date()
-        }
+        current.sendFrame(jpeg)
+        screensSent += 1
+        lastScreenSent = Date()
     }
 
     // MARK: Tool calls
@@ -593,7 +581,7 @@ final class Agent: ObservableObject {
         var hasFailed = false
         for call in calls {
             log.info("tool \(call.name, privacy: .public)")
-            if call.name == Toolbox.endCall {
+            if call.name == Toolbox.endCall, !Task.isCancelled, !isStopped {
                 hangUpAfterReply = true
                 responses.append(ToolResponse(id: call.id, name: call.name, body: ["result": "Hanging up now. If you already said goodbye, say nothing more."]))
                 continue
@@ -639,42 +627,43 @@ final class Agent: ObservableObject {
         // pushes the original out of the compressed context.
         if !heardText.isEmpty { wanted[wanted.count - 1].body["user_said"] = heardText }
         log.info("took \(Date().timeIntervalSince(began), format: .fixed(precision: 2), privacy: .public) s")
-        client.sendToolResponses(wanted)
+        client.sendToolResponses(wanted, continueTurn: !Task.isCancelled && !isStopped)
         if hangUpAfterReply {
             // In case no goodbye comes.
             Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 6_000_000_000)
                 guard let self, self.client === client, self.hangUpAfterReply else { return }
-                self.hangUpOnceQuiet()
+                self.finishHangUp()
             }
         }
     }
 
-    private func hangUpOnceQuiet() {
+    private func finishHangUp() {
         hangUpAfterReply = false
-        let current = client
-        Task { [weak self] in
-            while let self, self.client === current, self.audio.isPlaying { try? await Task.sleep(nanoseconds: 100_000_000) }
-            guard let self, let current, self.client === current else { return }
-            self.hangUp()
-        }
+        hangUp()
     }
 
-    func stopTask() { interruptByUser(.escape); BrowserBridge.shared.cancelPending() }
+    func stopTask() { interruptByUser(.escape) }
+
+    private func stopActions(_ reason: Halt.Reason) {
+        halt.stop(reason, calls: (running + queue.joined()).map(\.id), at: Self.now)
+        worker?.cancel()
+        BrowserBridge.shared.cancelPending()
+        taskRunning = false
+        hangUpAfterReply = false
+        toolbox.computer.releaseAll()
+    }
 
     private func interruptByUser(_ reason: Halt.Reason) {
         client?.cancelResponse()
-        BrowserBridge.shared.cancelPending()
-        guard taskRunning || audio.isPlaying || !assistantText.isEmpty else { return }
-        if taskRunning {
-            halt.stop(reason, calls: (running + queue.joined()).map(\.id), at: Self.now)
-            worker?.cancel()
-        }
+        typedText = nil
+        stopActions(reason)
+        activityText = quiet ? "Mic off" : "Listening"
         guard reason.silences else { return }
-        audio.stopPlayback()
         overlay.hideCaption()
         assistantText = ""
-        activityText = quiet ? "Mic off" : "Listening"
+        userText = ""
+        saidIsOld = true
     }
 
     private func updateMood() {
