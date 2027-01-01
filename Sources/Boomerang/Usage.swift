@@ -41,7 +41,7 @@ struct TokenRates {
 }
 
 enum UsageCategory: String, Codable, CaseIterable {
-    case text, image, audio, cached, output, transcription, unpriced
+    case text, image, audio, combinedInput, cached, writes, output, transcription, unpriced
 }
 
 struct UsageAmount: Codable {
@@ -76,6 +76,41 @@ struct UsageTotals: Codable {
         guard count > 0 else { return }
         amounts[category, default: UsageAmount()].tokens += count
         amounts[category, default: UsageAmount()].nanoUSD += Int64(count) * rate
+    }
+
+    /// Responses reports combined image and text input. Cache reads and writes are
+    /// disjoint subsets. Output already includes all billed reasoning tokens.
+    static func luna(_ usage: [String: Any]?, model: String) -> Self {
+        var result = Self(responses: 1)
+        let input = usage?["input_tokens"] as? Int
+        let output = usage?["output_tokens"] as? Int
+        let total = usage?["total_tokens"] as? Int
+        func sane(_ n: Int?) -> Int? {
+            guard let n, (0...1_000_000_000).contains(n) else { return nil }
+            return n
+        }
+        func unavailable() -> Self {
+            var entry = Self(responses: 1, incomplete: true)
+            entry.add(.unpriced, sane(total) ?? ((sane(input) ?? 0) + (sane(output) ?? 0)), rate: 0)
+            return entry
+        }
+        guard model == AssistantModel.economy,
+              let input = sane(input), let output = sane(output),
+              total == nil || total == input + output else { return unavailable() }
+        let details = usage?["input_tokens_details"] as? [String: Any] ?? [:]
+        let ttl = details["cache_write_tokens_details"] as? [String: Any] ?? [:]
+        guard let reads = sane(details["cached_tokens"] as? Int ?? 0),
+              let longWrites = sane(ttl["ttl_12h_tokens"] as? Int ?? 0),
+              let writes = sane(details["cache_write_tokens"] as? Int ?? ((sane(ttl["ttl_30m_tokens"] as? Int) ?? 0) + longWrites)),
+              let shortWrites = sane(ttl["ttl_30m_tokens"] as? Int ?? (writes - longWrites)),
+              longWrites + shortWrites == writes, reads + writes <= input else { return unavailable() }
+        let long = input > 272_000
+        result.add(.combinedInput, input - reads - writes, rate: long ? 200 : 100)
+        result.add(.cached, reads, rate: long ? 20 : 10)
+        result.add(.writes, shortWrites, rate: long ? 250 : 125)
+        result.add(.writes, longWrites, rate: long ? 500 : 250)
+        result.add(.output, output, rate: long ? 750 : 500)
+        return result
     }
 
     /// Cache counts are subsets of input counts. Never price a cached token twice.
@@ -163,6 +198,7 @@ private struct TokenReport {
 enum UsageEvent {
     case models(String?, String?)
     case response(String?, [String: Any]?)
+    case responsesAPI(String?, [String: Any]?)
     case transcript([String: Any]?)
     case interrupted
 }
@@ -192,6 +228,8 @@ struct UsageFeed {
             }
             if let id { pending.remove("r:" + id) }
             if let key = id ?? message["event_id"] as? String, !seen.insert("r:" + key).inserted { return nil }
+            if response["usage"] == nil, let status = response["status"] as? String,
+               ["cancelled", "failed"].contains(status) { return .interrupted }
             return .response(response["model"] as? String, response["usage"] as? [String: Any])
         case "input_audio_buffer.committed":
             if let id = message["item_id"] as? String { pending.insert("t:" + id) }
@@ -220,12 +258,37 @@ final class UsageMeter: ObservableObject {
         var requested: String?
         var reported: String?
         var transcriber: String?
+        var sessionStart: Date?
+        var sessionSeconds: TimeInterval?
     }
 
     private static let key = "boomerang.localUsage.v1"
     private let defaults: UserDefaults
     private let clock: () -> Date
     @Published private var ledger: Ledger
+    static let limitKey = "boomerang.estimateLimitDollars"
+    static let defaultLimit = 12
+    static let limits = [1, 3, 6, 12, 15, 25, 50, 100, 0]
+    private var sessionOpen = false
+    var limit: Int {
+        let value = defaults.object(forKey: Self.limitKey) as? Int ?? Self.defaultLimit
+        return Self.limits.contains(value) ? value : Self.defaultLimit
+    }
+    var stopReason: String? {
+        guard limit > 0, month.nanoUSD >= Int64(limit) * 1_000_000_000 else { return nil }
+        return "Your estimated $\(limit) monthly limit is reached. Open Model & Usage to review your spending."
+    }
+    var sessionSeconds: TimeInterval? {
+        guard let start = ledger.sessionStart else { return nil }
+        return sessionOpen ? max(0, clock().timeIntervalSince(start)) : ledger.sessionSeconds
+    }
+    func endSession() {
+        guard sessionOpen else { return }
+        var next = ledger
+        next.sessionSeconds = sessionSeconds
+        sessionOpen = false
+        save(next)
+    }
     var session: UsageTotals { ledger.session }
     var today: UsageTotals { sameDay ? ledger.today : UsageTotals() }
     var month: UsageTotals { sameMonth ? ledger.month : UsageTotals() }
@@ -249,10 +312,16 @@ final class UsageMeter: ObservableObject {
         next.reported = nil
         next.transcriber = nil
         next.session = UsageTotals()
+        sessionOpen = true
+        next.sessionStart = clock()
+        next.sessionSeconds = nil
         save(next)
     }
 
-    func receive(_ event: UsageEvent) {
+    /// Return a stop before dispatching actions when a completed model request
+    /// cannot be priced. Interrupted requests remain marked as partial.
+    @discardableResult
+    func receive(_ event: UsageEvent) -> String? {
         var next = ledger
         let entry: UsageTotals
         switch event {
@@ -260,10 +329,13 @@ final class UsageMeter: ObservableObject {
             next.reported = model ?? next.reported
             next.transcriber = transcriber ?? next.transcriber
             save(next)
-            return
+            return stopReason
         case .response(let model, let usage):
             next.reported = model ?? next.reported
             entry = .entry(usage, model: next.reported ?? next.requested ?? LiveClient.model, transcription: false)
+        case .responsesAPI(let model, let usage):
+            next.reported = model ?? next.reported
+            entry = .luna(usage, model: next.reported ?? next.requested ?? AssistantModel.economy)
         case .transcript(let usage):
             entry = .entry(usage, model: next.transcriber ?? LiveClient.transcriptionModel, transcription: true)
         case .interrupted:
@@ -275,7 +347,13 @@ final class UsageMeter: ObservableObject {
         next.today.merge(entry)
         next.month.merge(entry)
         next.session.merge(entry)
+        next.sessionSeconds = sessionSeconds
         save(next)
+        if let stopReason { return stopReason }
+        if limit > 0, entry.incomplete, entry.responses > 0 {
+            return "Stopped because this response’s cost is unavailable. Check Model & Usage and your OpenAI usage before reconnecting."
+        }
+        return nil
     }
 
     private func save(_ value: Ledger) {

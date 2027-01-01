@@ -13,6 +13,11 @@ enum ConnectionCheck {
                 print(Settings.keyLocked ? "Keychain authorization required." : "No key saved.")
                 exit(2)
             }
+            if AssistantModel.selected() == AssistantModel.economy && !testReply {
+                if let error = await LiveClient.checkKey(key) { print(error); exit(1) }
+                print("Economy model available. No image or response requested.")
+                exit(0)
+            }
             check(key: key, testReply: testReply)
         }
         RunLoop.main.run()
@@ -24,7 +29,8 @@ enum ConnectionCheck {
             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0), let pixels = bitmap.bitmapData else { exit(3) }
         memset(pixels, 128, bitmap.bytesPerRow * bitmap.pixelsHigh)
         guard let jpeg = bitmap.representation(using: .jpeg, properties: [:]) else { exit(3) }
-        let client = LiveClient()
+        let model = AssistantModel.selected()
+        let client = AssistantModel.makeClient(model: model)
         var sentImage = false
         var requested = false
         var reply = ""
@@ -38,8 +44,12 @@ enum ConnectionCheck {
             case .ready:
                 guard !sentImage else { return }
                 sentImage = true
-                print("Realtime session configured.")
+                print("Session configured.")
                 client.sendFrame(jpeg)
+                if model == AssistantModel.economy && testReply {
+                    requested = true
+                    client.sendText("Reply with exactly OK. Do not use any tools.", testOnly: true)
+                }
             case .outputText(let text):
                 reply += text
             case .turnComplete:
@@ -53,7 +63,7 @@ enum ConnectionCheck {
             default: break
             }
         }
-        client.onItemAccepted = { id in
+        (client as? LiveClient)?.onItemAccepted = { id in
             guard id.hasPrefix("img_"), !requested else { return }
             guard testReply else { finish("Synthetic image accepted.", 0) }
             requested = true
@@ -61,6 +71,6 @@ enum ConnectionCheck {
             client.sendText("Reply with exactly OK. Do not use any tools.", testOnly: true)
         }
         client.connect(apiKey: key, tools: Toolbox.declarations, resumeHandle: nil)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 35) { finish("Timed out waiting for Realtime.", 3) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 35) { finish("Timed out waiting for OpenAI.", 3) }
     }
 }

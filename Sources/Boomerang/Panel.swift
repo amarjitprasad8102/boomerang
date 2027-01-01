@@ -54,7 +54,7 @@ final class MenuPanel {
         let x = min(max(anchor.midX - width / 2, visible.minX + 8 - Self.margin), visible.maxX - width - 8 + Self.margin)
         // With a hidden menu bar, as in full screen, the icon reports a place off screen.
         let top = anchor.minY > visible.midY ? min(anchor.minY, screen.frame.maxY) : visible.maxY
-        let height = min(640, top - visible.minY)
+        let height = min(826, top - visible.minY)
         let window = Window(contentRect: CGRect(x: x, y: top - height - 6 + Self.margin, width: width, height: height),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         window.contentView = host
@@ -117,7 +117,7 @@ struct PanelView: View {
     let type: () -> Void
 
     @State var showUsage = false
-    var panelHeight: CGFloat = 586
+    var panelHeight: CGFloat = 772
     @State private var wakeWord = Settings.wakeWord
     private let wakeDenied = WakeListener.isDenied
     private let missingPermissions = Permissions.missingCount
@@ -149,7 +149,7 @@ struct PanelView: View {
         .controlSize(.small)
         .labelsHidden()
         .padding(12)
-        .frame(width: 376, height: panelHeight)
+        .frame(width: 376, height: showUsage ? panelHeight : min(panelHeight, 586))
         .background(Glass(cornerRadius: 24))
         .background {
             // Only the part outside the panel, or it would show through the glass.
@@ -171,9 +171,9 @@ struct PanelView: View {
                 Text("Ctrl–Fn starts AI · Esc twice stops all")
                     .font(.system(size: 11)).foregroundStyle(.secondary).padding(.bottom, 8)
                 if agent.isOnCall {
-                    Text("Screen sharing every 10 seconds · API usage active")
+                    Text(agent.economy ? "Economy · Screenshots on request and after actions" : "Live · Screen updates every 10 seconds")
                         .font(.system(size: 11)).foregroundStyle(Brand.blue).padding(.horizontal, 8)
-                    Text("\(agent.screensSent) periodic / conversational frames sent")
+                    Text(agent.economy ? "Voice stays on this Mac · Text goes to OpenAI" : "\(agent.screensSent) periodic / conversational frames sent")
                         .font(.system(size: 10)).foregroundStyle(.secondary).padding(.bottom, 8)
                 }
                 Button("Fn key setup…") { NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!) }
@@ -195,7 +195,10 @@ struct PanelView: View {
             }
             card {
                 link("key.fill", "OpenAI API key", hasKey ? "Change" : "Add", tint: Brand.violet, warn: !hasKey, action: changeKey)
-                if missingPermissions > 0 {
+                if Permissions.canControl && !Permissions.microphone {
+                    divider
+                    link("mic.slash", "Voice input", "Enable mic", tint: .orange, warn: false, action: fixPermissions)
+                } else if missingPermissions > 0 {
                     divider
                     link("lock.shield.fill", "Permissions", "\(missingPermissions) missing", tint: .red, warn: true, action: fixPermissions)
                 }
@@ -203,7 +206,7 @@ struct PanelView: View {
             card {
                 link("globe", "Chrome companion", browser.enabled ? "Copy code" : "Pair", tint: Brand.blue, warn: false) { browser.pair() }
                 Text(browser.status).font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 10)
-                if browser.enabled { Button("Disconnect Chrome") { browser.stop() }.padding(.bottom, 8) }
+                if browser.enabled { Button("Disconnect Chrome") { agent.stopTask(); browser.stop() }.padding(.bottom, 8) }
             }
             if agent.isOnCall || dictation.isListening {
                 Button("Stop AI and disconnect") { dictation.cancel(); agent.stop() }
@@ -215,6 +218,7 @@ struct PanelView: View {
     private var header: some View {
         HStack(spacing: 11) {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 42, height: 42)
+                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
                 Text("Boomerang").font(.system(size: 15, weight: .semibold))
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
@@ -233,7 +237,7 @@ struct PanelView: View {
     private var status: (text: String, color: Color) {
         if !hasKey { return ("Add your OpenAI key", .orange) }
         switch agent.phase {
-        case .off: return (missingPermissions > 0 ? "Needs permissions" : "Disconnected", .orange)
+        case .off: return (Permissions.canControl ? "Disconnected" : "Needs permissions", .orange)
         case .disconnected: return (wakeWord && !wakeDenied ? "Say “Hey \(WakeListener.name)”" : "Disconnected", .gray)
         case .connecting: return ("Connecting…", .orange)
         case .ready: return (agent.quiet ? "Connected, mic off" : "Connected", .green)

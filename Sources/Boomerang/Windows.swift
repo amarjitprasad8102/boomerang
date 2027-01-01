@@ -10,7 +10,8 @@ enum Permissions {
     static var accessibility: Bool { AXIsProcessTrusted() }
     static var screen: Bool { CGPreflightScreenCaptureAccess() }
     static var missingCount: Int { [microphone, accessibility, screen].filter { !$0 }.count }
-    static var allGranted: Bool { missingCount == 0 }
+    static var canControl: Bool { accessibility && screen }
+    static var allGranted: Bool { canControl && microphone }
 
     static func requestMicrophone() {
         if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
@@ -78,6 +79,7 @@ private struct SetupPage<Content: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 92, height: 92)
+                .clipShape(RoundedRectangle(cornerRadius: 23, style: .continuous))
             Text(title).font(.system(size: 23, weight: .bold)).padding(.top, 12)
             Text(subtitle).font(.system(size: 13)).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).padding(.top, 5)
@@ -126,6 +128,7 @@ struct APIKeyView: View {
     var initialError: String?
     let onSaved: () -> Void
 
+    @AppStorage("openaiModel") private var selected = AssistantModel.economy
     @State private var key = ""
     @State private var error: String?
     @State private var checking = false
@@ -136,6 +139,18 @@ struct APIKeyView: View {
     var body: some View {
         SetupPage(step: 1, title: "Meet Boomerang", subtitle: "Talk or type to control your Mac.\nConnect your OpenAI API key to begin.") {
             VStack(spacing: 12) {
+                HStack {
+                    Text("Mode").font(.system(size: 13, weight: .medium))
+                    Spacer()
+                    AssistantModePicker(selection: $selected)
+                        .disabled(checking)
+                        .onChange(of: selected) { error = nil }
+                }
+                Text(selected == AssistantModel.economy
+                     ? "Voice stays on this Mac. OpenAI receives text and task screenshots."
+                     : "Live streams mic audio when enabled and sends screen updates every 10 seconds to OpenAI.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                 if Settings.keyLocked {
                     Button("Unlock saved key", action: unlock)
                         .buttonStyle(PrimaryButton())
@@ -227,7 +242,7 @@ struct PermissionsView: View {
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        SetupPage(step: 2, title: "Set up your Mac", subtitle: "Boomerang needs the mic, screen access,\nand permission to use the mouse and keyboard.") {
+        SetupPage(step: 2, title: "Set up your Mac", subtitle: "Allow screen access and control of the mouse and keyboard. Voice permissions are optional.") {
             VStack(spacing: 10) {
                 row("mic.fill", "Microphone", "Hears what you ask for", .green, microphone, Permissions.requestMicrophone)
                 row("cursorarrow.click.2", "Accessibility", "Clicks, types and scrolls", Brand.blue, accessibility, Permissions.requestAccessibility)
@@ -239,8 +254,15 @@ struct PermissionsView: View {
                     ScreenRecordingHelpCard(relaunch: AppDelegate.relaunch)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
-                row("text.bubble.fill", "Speech Recognition", "Optional: local Fn dictation", Brand.blue, speech) { WakeListener.askPermission {} }
-                Text("While AI is connected, mic audio and screen snapshots go to OpenAI. Replies stay on screen as text. Esc twice stops the AI.")
+                row("text.bubble.fill", "Speech Recognition", "Local voice commands and Fn dictation", Brand.blue, speech) { WakeListener.askPermission {} }
+                if accessibility && screen && !microphone {
+                    Button("Continue with typing") {
+                        guard !done else { return }
+                        done = true
+                        onGranted()
+                    }.buttonStyle(PrimaryButton())
+                }
+                Text("Economy sends text and task screenshots to OpenAI. Live also sends mic audio when enabled and screen updates every 10 seconds. Replies are text only.")
                     .font(.system(size: 10)).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 5)
                 Text("Fn: dictate · Control–Fn: AI · Esc twice: disconnect. For Fn shortcuts, set the Globe key to Do Nothing in Keyboard settings.")

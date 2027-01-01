@@ -104,6 +104,7 @@ final class Toolbox {
     /// Runs one call and waits for the screen to react. Throws with a message meant for the
     /// model to read.
     func run(_ call: ToolCall) async throws -> [String: Any] {
+        try Task.checkCancellation()
         if call.name.hasPrefix("browser_") { return try await BrowserBridge.shared.run(call) }
         guard AXIsProcessTrusted() else {
             throw ActionError("Boomerang lacks the Accessibility permission. Ask the user to turn it on in System Settings > Privacy & Security > Accessibility.")
@@ -125,7 +126,7 @@ final class Toolbox {
         case "middle_click": try await click(args, button: .center)
         case "move":
             let target = try point(args)
-            await look()
+            try await look()
             try await computer.move(to: target)
         case "mouse_down": computer.mouseDown(at: try await reach(args))
         case "mouse_up": computer.mouseUp(at: try await reach(args))
@@ -135,7 +136,7 @@ final class Toolbox {
         case "press_key": try await press(try text(args, "key"), times: number(args, "times"))
         case "hotkey": try await press(try text(args, "keys"))
         case "system_key":
-            await look()
+            try await look()
             try await computer.pressSystemKey(try text(args, "key"), times: Int(clamped: number(args, "times") ?? 1))
         case "key_down": try computer.keyDown(try text(args, "key"))
         case "key_up": try computer.keyUp(try text(args, "key"))
@@ -144,15 +145,15 @@ final class Toolbox {
         case "save_screenshot": return try await saveScreenshot(args)
         case "open_app":
             let name = try text(args, "name")
-            await look()
+            try await look()
             return try await computer.openApp(name)
         case "show_desktop":
-            await look()
+            try await look()
             let left = try await computer.showDesktop()
             return left.isEmpty ? "The desktop is showing" : "On the desktop, but still in front of it: \(left.joined(separator: ", "))"
         case "navigate":
             let address = try text(args, "url")
-            await look()
+            try await look()
             return try computer.openURL(address)
         case "go_back": try await press("cmd+[")
         case "go_forward": try await press("cmd+]")
@@ -166,7 +167,11 @@ final class Toolbox {
 
     /// Comes right before the event that does something, so that hovering and typing on the way
     /// there don't pass for the reaction to it. Takes about 60 ms.
-    private func look() async { before = await Screen.glimpse() }
+    private func look() async throws {
+        let glimpse = await Screen.glimpse()
+        try Task.checkCancellation()
+        before = glimpse
+    }
 
     /// Returns once the screen has reacted and come to rest, or at the limit.
     private func settle(after call: ToolCall) async throws {
@@ -243,7 +248,7 @@ final class Toolbox {
     private func reach(_ args: [String: Any]) async throws -> CGPoint {
         let target = optionalPoint(args)
         if let target { try await computer.move(to: target) }
-        await look()
+        try await look()
         return target ?? Screen.pointer
     }
 
@@ -253,17 +258,18 @@ final class Toolbox {
     }
 
     private func press(_ keys: String, times: Double? = nil) async throws {
-        await look()
+        try await look()
         try await computer.press(keys, times: Int(clamped: times ?? 1))
     }
 
     private func drag(_ args: [String: Any]) async throws {
         let start = try point(args), end = try point(args, "destination_x", "destination_y")
         try await computer.move(to: start)
+        try Task.checkCancellation()
         computer.mouseDown(at: start)
         try await computer.pause(0.15)
         try await computer.move(to: end)
-        await look()
+        try await look()
         computer.mouseUp(at: end)
     }
 
@@ -292,7 +298,7 @@ final class Toolbox {
             try await computer.press("backspace")
         }
         guard args["press_enter"] as? Bool == true else {
-            await look()
+            try await look()
             return try await computer.type(value)
         }
         try await computer.type(value)
@@ -323,6 +329,7 @@ final class Toolbox {
         }
         let display = Screen.displays().first { CGDisplayBounds($0) == bounds } ?? Screen.displayUnderPointer()
         let image = try await Screen.still(of: display, area: area)
+        try Task.checkCancellation()
 
         let chosen = "" // User-requested screenshots use the Desktop; no system preference access.
         let path = (chosen as NSString).expandingTildeInPath

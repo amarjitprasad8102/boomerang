@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import os
 
-/// Ties the pieces together: mic and screen to OpenAI, then text and tool calls to the Mac.
+/// Routes local speech or live audio and screen context to the selected assistant.
 @MainActor
 final class Agent: ObservableObject {
     enum Phase: Equatable {
@@ -42,7 +42,12 @@ final class Agent: ObservableObject {
     private lazy var toolbox = Toolbox(overlay: overlay)
 
     let usage: UsageMeter
-    private var client: LiveClient?
+    private let localCommands = LocalCommands()
+    private var client: (any AssistantClient)?
+    private var sessionModel = AssistantModel.economy
+    var economy: Bool { sessionModel == AssistantModel.economy }
+    private var commandGeneration = 0
+    @Published private(set) var voiceNotice: String?
     private var resumeHandle: String?
     /// The last few exchanges, for connections that can't be resumed. Kept in memory only.
     private var history: [Exchange] = []
@@ -92,6 +97,25 @@ final class Agent: ObservableObject {
         audio.onChunk = { [weak self] pcm, detector in
             MainActor.assumeIsolated { self?.heard(pcm, detector) }
         }
+        localCommands.onStart = { [weak self] in
+            guard let self, self.isOnCall, self.economy, !self.quiet else { return }
+            self.interruptByUser(.typing)
+            self.overlay.hideCaption()
+            self.assistantText = ""
+            self.activityText = "Listening on Mac"
+        }
+        localCommands.onPartial = { [weak self] text in
+            guard let self, self.isOnCall, self.economy, !self.quiet else { return }
+            self.userText = text
+        }
+        localCommands.onCommand = { [weak self] text in
+            guard let self, self.isOnCall, self.economy, !self.quiet, !text.isEmpty else { return }
+            self.submit(text)
+        }
+        localCommands.onError = { [weak self] message in
+            guard let self, self.isOnCall, self.economy, !self.quiet else { return }
+            self.switchToTyping(message)
+        }
         wake.onWake = { [weak self] audio in self?.answer(audio) }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -110,7 +134,9 @@ final class Agent: ObservableObject {
     func start(announce: Bool = false, muted: Bool = false) {
         guard Settings.apiKey != nil else { return }
         stop()
-        usage.begin(model: LiveClient.model)
+        guard canStartSession() else { return }
+        sessionModel = AssistantModel.selected()
+        usage.begin(model: sessionModel)
         screensSent = 0
         lastScreenSent = nil
         announceReady = announce
@@ -121,14 +147,37 @@ final class Agent: ObservableObject {
         connect()
     }
 
+    private func canStartSession() -> Bool {
+        if let message = usage.stopReason {
+            fail(message)
+            return false
+        }
+        return true
+    }
+
+    private func switchToTyping(_ message: String) {
+        guard isOnCall else { return }
+        setQuiet(true)
+        voiceNotice = message
+        overlay.showCaption(message, for: 8)
+    }
+
     private func startMic() {
-        audio.start(for: .call) { [weak self] error in self?.fail("Microphone problem: \(error.localizedDescription)") }
+        voiceNotice = nil
+        if economy { localCommands.start() }
+        audio.start(for: .call) { [weak self] error in
+            self?.switchToTyping("Microphone unavailable. Type a task or retry the mic. \(error.localizedDescription)")
+        }
     }
 
     /// Everything off, the mic included.
     func stop() {
         reconnectTask?.cancel()
+        localCommands.stop()
+        voiceNotice = nil
+        commandGeneration &+= 1
         dropConnection()
+        usage.endSession()
         audio.stop()
         endQuiet()
         typedText = nil
@@ -176,7 +225,7 @@ final class Agent: ObservableObject {
 
     private func waitForWakeWord() {
         wake.reset()
-        guard Settings.wakeWord else { return audio.stop() }
+        guard Settings.wakeWord, Permissions.microphone else { return audio.stop() }
         guard wake.isUsable else {
             audio.stop()
             if !WakeListener.isDenied {
@@ -202,7 +251,18 @@ final class Agent: ObservableObject {
     private func answer(_ spoken: [Data]) {
         guard isWaiting else { return }
         log.info("woken up")
-        usage.begin(model: LiveClient.model)
+        guard canStartSession() else { return }
+        sessionModel = AssistantModel.selected()
+        usage.begin(model: sessionModel)
+        if economy {
+            wake.reset()
+            watchUser()
+            startMic()
+            spoken.forEach { localCommands.append($0) }
+            failedAttempts = 0
+            connect()
+            return
+        }
         gate = wake.gate
         pending = [.send(spoken)]
         // Recognized only after the user went quiet, so no pause will follow from the mic.
@@ -250,6 +310,7 @@ final class Agent: ObservableObject {
     func submit(_ text: String) {
         guard isOnCall else { return }
         if taskRunning { interruptByUser(.typing) }
+        commandGeneration &+= 1
         client?.cancelResponse()
         saidIsOld = true
         userText = text
@@ -261,11 +322,20 @@ final class Agent: ObservableObject {
 
     private func sendTyped(freshScreen: Bool = false) {
         let client = client
+        let generation = commandGeneration
         Task {
             // A task stopped for this still has to report back first.
             await worker?.value
             guard self.client === client, phase == .ready else { return }
-            if !freshScreen { await sendFrame() }
+            guard generation == commandGeneration else { return }
+            // An older command is waiting on the screen. Its completion will
+            // pick up the newest input and capture again before sending.
+            if economy && capturing { return }
+            if !freshScreen { await sendFrame(force: economy) }
+            guard generation == commandGeneration else {
+                if self.client === client, typedText != nil, phase == .ready, !capturing { sendTyped() }
+                return
+            }
             guard self.client === client, phase == .ready, let text = typedText else { return }
             typedText = nil
             halt.end()
@@ -277,7 +347,13 @@ final class Agent: ObservableObject {
 
     func setQuiet(_ on: Bool) {
         guard isOnCall, on != quiet else { return }
+        if !on && !Permissions.microphone {
+            Permissions.requestMicrophone()
+            voiceNotice = "Allow the microphone, then tap the mic again. You can keep typing."
+            return
+        }
         if on {
+            localCommands.stop()
             audio.stop()
             beQuiet()
         } else {
@@ -289,6 +365,7 @@ final class Agent: ObservableObject {
 
     private func beQuiet() {
         quiet = true
+        guard !economy else { return }
         // Silence keeps the connection alive and lets due reconnects happen, as the mic would.
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.heard(Data(count: 32000), SpeechDetector()) }
@@ -311,8 +388,9 @@ final class Agent: ObservableObject {
         screenTimer?.invalidate()
         screenTimer = nil
         BrowserBridge.shared.cancelPending()
-        client?.close()
+        let old = client
         client = nil
+        old?.close()
         capturing = false
         cancelledCalls.removeAll()
         queue = []
@@ -335,10 +413,15 @@ final class Agent: ObservableObject {
         activityText = "Connecting"
         sentFingerprint = []
         startedFresh = resumeHandle == nil
-        let client = LiveClient()
+        let client = AssistantModel.makeClient(model: sessionModel)
         self.client = client
-        client.onUsage = { [weak self] event in
-            MainActor.assumeIsolated { self?.usage.receive(event) }
+        client.onUsage = { [weak self, weak client] event in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let stop = self.usage.receive(event)
+                guard let client, self.client === client else { return }
+                if let reason = stop { self.fail(reason) }
+            }
         }
         client.onEvent = { [weak self] event in
             MainActor.assumeIsolated { self?.handle(event) }
@@ -358,7 +441,7 @@ final class Agent: ObservableObject {
         dropConnection()
         resumeHandle = nil
         failedAttempts += 1
-        guard let delay = failure.retryDelay(after: failedAttempts) else {
+        guard !economy, let delay = failure.retryDelay(after: failedAttempts) else {
             fail(failure.message)
             if failure.kind == .invalidKey { onKeyRejected?(failure.message) }
             return
@@ -390,12 +473,12 @@ final class Agent: ObservableObject {
             // Keep speech and typed input queued until the screen is in the conversation.
             Task { [weak self] in
                 guard let self, self.client === current else { return }
-                await self.sendFrame(force: true, initial: true)
+                if !self.economy { await self.sendFrame(force: true, initial: true) }
                 guard self.client === current, self.phase == .connecting else { return }
                 self.phase = .ready
                 self.activityText = self.quiet ? "Mic off" : "Listening"
                 self.overlay.show()
-                self.startScreenTimer()
+                if !self.economy { self.startScreenTimer() }
                 if self.announceReady {
                     self.announceReady = false
                     self.overlay.showCaption("Ready. Ctrl–Fn starts AI. Esc twice disconnects.", for: 5)
@@ -409,7 +492,7 @@ final class Agent: ObservableObject {
                 let waiting = self.pending
                 self.pending = []
                 waiting.forEach(self.transmit)
-                if self.typedText != nil { self.sendTyped(freshScreen: true) }
+                if self.typedText != nil { self.sendTyped(freshScreen: !self.economy) }
             }
             Task { [weak self, weak current] in
                 try? await Task.sleep(nanoseconds: 30_000_000_000)
@@ -444,7 +527,7 @@ final class Agent: ObservableObject {
                 history = (history + [Exchange(heard: heardText, said: saidText)]).suffix(12)
             }
             saidIsOld = true
-            if worker == nil, queue.isEmpty {
+            if (worker == nil || economy), queue.isEmpty {
                 taskRunning = false
                 halt.end()
                 // The model can forget a key_up or mouse_up, and Cmd would stay down for the user.
@@ -482,6 +565,12 @@ final class Agent: ObservableObject {
     private func heard(_ pcm: Data, _ detector: SpeechDetector) {
         if isWaiting { return wake.hear(pcm, isSound: detector.isSound) }
         guard phase == .ready || phase == .connecting else { return }
+        if economy {
+            if !quiet { localCommands.append(pcm) }
+            if detector.isSpeech { lastSpeechAt = Date() }
+            updateMood()
+            return
+        }
         if wasCalled { wake.hear(pcm, isSound: detector.isSound) }
         let action = gate.pass(pcm, isSound: detector.isSound)
         if phase == .ready, pending.isEmpty {
@@ -575,7 +664,7 @@ final class Agent: ObservableObject {
         updateMood()
     }
 
-    private func run(_ calls: [ToolCall], for client: LiveClient) async {
+    private func run(_ calls: [ToolCall], for client: any AssistantClient) async {
         let ids = calls.map(\.id)
         var isStopped: Bool { ids.contains { halt.reason(for: $0) != nil } }
         if !isStopped {
@@ -634,6 +723,7 @@ final class Agent: ObservableObject {
         // pushes the original out of the compressed context.
         if !heardText.isEmpty { wanted[wanted.count - 1].body["user_said"] = heardText }
         log.info("took \(Date().timeIntervalSince(began), format: .fixed(precision: 2), privacy: .public) s")
+        // A local action limit can finish the turn synchronously.
         client.sendToolResponses(wanted, continueTurn: !Task.isCancelled && !isStopped)
         if hangUpAfterReply {
             // In case no goodbye comes.
@@ -650,7 +740,10 @@ final class Agent: ObservableObject {
         hangUp()
     }
 
-    func stopTask() { interruptByUser(.escape) }
+    /// Chrome Stop must also discard buffered speech and pending server turns.
+    func stopTask() {
+        if isOnCall { stop() }
+    }
 
     private func stopActions(_ reason: Halt.Reason) {
         halt.stop(reason, calls: (running + queue.joined()).map(\.id), at: Self.now)
@@ -662,6 +755,7 @@ final class Agent: ObservableObject {
     }
 
     private func interruptByUser(_ reason: Halt.Reason) {
+        commandGeneration &+= 1
         client?.cancelResponse()
         typedText = nil
         stopActions(reason)

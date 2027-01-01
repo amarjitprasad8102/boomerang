@@ -79,6 +79,19 @@ import Testing
         [["type": "function_call", "call_id": "fake", "name": "click", "arguments": "{}"]]
     }
 
+    @MainActor @Test func repeatedCompletionCannotRepeatAClick() {
+        let client = LiveClient()
+        var actions = 0
+        client.onEvent = { event in
+            if case .toolCalls(let calls) = event { actions += calls.count }
+        }
+        let response: [String: Any] = ["id": "once", "status": "completed", "output": toolOutput]
+        let event: [String: Any] = ["type": "response.done", "response": response]
+        client.handle(event)
+        client.handle(event)
+        #expect(actions == 1)
+    }
+
     @MainActor @Test func failedResponseClosesOnceWithoutRunningTools() throws {
         let client = LiveClient()
         var events: [LiveEvent] = []

@@ -6,7 +6,7 @@ A native macOS computer-use assistant powered by your OpenAI API key. Talk or ty
 
 1. Open **Boomerang** in Applications. For a new installation, unzip the [Mac preview](https://boomerang.corevia.in/downloads/Boomerang-Mac.zip) and move **Boomerang.app** to Applications before opening it. Use the same copy each time.
 2. If Boomerang offers **Unlock saved key**, click it and approve the macOS Keychain dialog. Only enter your Mac login password in the system dialog. Otherwise, enter your OpenAI API key in the setup window when requested. It is checked against the selected model and saved to **macOS Keychain**, under `com.boomerang.app`. API usage is billed to your OpenAI account.
-3. Grant Microphone, Screen Recording and Accessibility permissions when macOS asks. If Boomerang is missing from Screen & System Audio Recording, the setup window offers a draggable app card. The supported fallback is **+**, choose Boomerang, and turn on its switch. You can copy the app location from the card and use **Command–Shift–G** in the picker.
+3. Allow Screen Recording and Accessibility. Enable Microphone for voice commands or select **Continue with typing**. If Boomerang is missing from Screen & System Audio Recording, the setup window offers a draggable app card. The supported fallback is **+**, choose Boomerang, and turn on its switch. You can copy the app location from the card and use **Command–Shift–G** in the picker.
 4. After setup, a compact Boomerang bar sits just below the menu bar near the notch. Press **Control–Fn** to start an AI session or **Fn** to dictate into the focused text field. The bar shows animated waves while listening or working. Click its boomerang mark, or the menu bar icon, to open the full controls. Press **Esc twice within one second** to stop and return to the full Boomerang panel.
 5. Start with a harmless task, such as “Open Calculator and calculate 12 times 8.” Watch the result before trying consequential work.
 
@@ -16,37 +16,50 @@ The current development build is signed with a local self-signed certificate, no
 
 | Shortcut | Behavior |
 | --- | --- |
-| Fn / Globe tap | Show the compact bar and start local dictation; tap again to insert the finished transcript at the caret. The bar then returns to its search-and-mic state. |
+| Fn / Globe tap | Start local dictation in the compact bar. Tap again to insert the finished transcript at the caret. The bar then returns to its search-and-mic state. |
 | Control–Fn | Start the OpenAI computer-use session. |
 | Esc twice within one second | Stop dictation/actions, close OpenAI, cancel screen uploads and open the full Boomerang panel. |
 | Option–Shift–Space | Focus the compact search bar. |
 
 The idle compact bar accepts typed tasks. Press Return or its send button to connect with the microphone muted and submit the request. Click the mic button or press Control–Fn for voice input. Replies appear as text. Clicking the boomerang mark expands the full settings panel. The floating bar stays visible while Boomerang runs and does not start an AI session on its own.
 
-In **System Settings → Keyboard**, set **Press Fn / Globe key to → Do Nothing** to avoid Apple's built-in Fn shortcut. Some external keyboards do not expose their Fn key; use the menu controls in that case.
+In **System Settings → Keyboard**, set **Press Fn / Globe key to → Do Nothing** to avoid Apple's built-in Fn shortcut. If your keyboard does not expose its Fn key, use the menu controls.
 
-The AI session sends a screenshot on connection and **every 10 seconds**, plus conversational and post-action frames. It remains connected after finishing a task. Double Escape ends the session. Display sleep, Mac sleep and switching to another user also end it. Screenshots provide context; they do not authorize unrelated new tasks. The menu panel shows that API usage is active. Fn dictation uses on-device speech recognition and requires Speech Recognition permission and a supported local language. It does not spend OpenAI credits.
+## Choosing a model
+
+Open the Boomerang menu bar icon and select **Model & Usage**, or click the dollar amount in the active conversation bar. Disconnect before changing the model. The same OpenAI key, Mac controls and paired Chrome tools work across modes, subject to your project's model access.
+
+| Mode | How it handles your task | What reaches OpenAI |
+| --- | --- | --- |
+| **Economy** (default) | GPT-6 Luna (`gpt-6-luna`) uses the Responses API. macOS recognizes spoken commands on device. | Typed commands or transcripts, the latest screenshot when a task needs it and tool results. No microphone audio or periodic screen uploads. |
+| **Live** | Realtime 2.1 mini (`gpt-realtime-2.1-mini`) or the original `gpt-realtime` uses a Realtime connection. | Typed commands, microphone audio while enabled and screenshots on connection, every 10 seconds, during conversation and after actions. |
+
+For Economy voice commands, allow **Speech Recognition** and use a language supported on this Mac. You can type if local speech is unavailable. **Fn** alone always dictates into the current text field on device without using OpenAI credits.
+
+A session stays open after the task ends. Press **Esc twice** to stop. Display sleep, Mac sleep and switching users also end the session.
 
 ## Model & Usage
 
-Click the Boomerang menu bar icon and select **Model & Usage**, or click the dollar amount in the active conversation bar. The tab shows the Realtime and transcription model IDs that OpenAI reports. When an ID is unavailable, Boomerang shows the configured model. If OpenAI returns an alias, the exact model snapshot may remain unknown.
+The tab shows model IDs reported by OpenAI or the configured name when no ID is available. An alias can leave the exact snapshot unknown.
 
 - **Session** shows estimated USD for the current session. Its total stays visible after disconnecting until you start another session.
 - **Today** and **This month** include Boomerang sessions tracked on this Mac since tracking began, using the Mac’s local calendar. They exclude other apps, other devices and command-line diagnostics.
 - **Tokens per $1** divides reported tokens by estimated USD. The result depends on the mix of text, images, audio, cached input, output and transcription. For example, 5,000 tokens costing $0.25 works out to 20,000 tokens per dollar for that mix.
 
+The **monthly spending limit** defaults to **US$12**. Adjust it in **Model & Usage**. The app stops work when its local estimate reaches the limit for this calendar month. With the limit enabled, Boomerang also stops if a completed model response cannot be priced. Requests already in flight can put the total over the limit. This setting covers only this Mac and cannot enforce an account-wide cap. The preview has no paid subscription or checkout.
+
 Boomerang calculates estimates locally from usage reports and [OpenAI’s published rates](https://developers.openai.com/api/docs/pricing.md). Missing usage details, interrupted reports or unknown prices can leave a partial total. Unpriced tokens may still incur charges. Check the [OpenAI usage dashboard](https://platform.openai.com/usage) for account-wide costs.
 
 ## What is implemented
 
-- OpenAI Realtime WebSocket connection with microphone input, live transcripts, text-only assistant replies and function tools.
+- Economy and Live task execution with text-only replies and custom function tools.
 - A compact two-way conversation bar under the menu bar, with animated status and assistant replies that remain visible while tasks run.
 - Animated, labeled screen highlights when the assistant asks the user to perform a visible step.
-- Screen capture and Accessibility context; screenshot after desktop actions.
+- Screen capture, Accessibility context and post-action screenshots.
 - Click, double/triple/right/middle click, drag, scroll, type, key combinations, held keys, app switching, navigation, desktop and screenshot tools.
 - Boomerang artwork, warm orange/coral theme, menu icon and textured boomerang assistant cursor. The system cursor is temporarily hidden during AI actions and restored afterward.
 - Local Keychain credential storage. No Gemini calls or Google AI credentials.
-- Manifest V3 Chrome companion: selected-tab reading, clicking, filling and scrolling; paired loopback bridge; a visible stop control.
+- Manifest V3 Chrome companion with selected-tab reading, clicking, filling and scrolling, a paired loopback bridge and a visible stop control.
 
 ## Chrome setup
 
@@ -56,7 +69,7 @@ Boomerang calculates estimates locally from usage reports and [OpenAI’s publis
 4. Keep the panel open. Connect the Mac assistant, then speak, type in the Mac bar, or send a task from the side panel.
 5. After navigation to a different origin, click the toolbar icon again and enable the tab if Chrome revoked its temporary permission.
 
-The extension is a companion to the Mac app, not a standalone AI client. No API key is stored in Chrome. The bridge binds only to `127.0.0.1:19471` and requires the pairing code. It starts disabled each app launch. **Disconnect Chrome** in the Mac app turns it off.
+The extension is a companion to the Mac app, not a standalone AI client. No API key is stored in Chrome. The bridge binds only to `127.0.0.1:19471` and requires the pairing code. It starts disabled each app launch. **Disconnect Chrome** turns off the bridge. Both that button and the extension’s Stop button end any active AI session, including buffered voice input.
 
 ## Account portal
 
@@ -73,19 +86,13 @@ open "${BOOMERANG_BUILD_ROOT:-${TMPDIR:-/tmp}/BoomerangBuild}/Boomerang.app"
 
 The signed app bundle is built outside the synced workspace to avoid Finder metadata invalidating its signature. `BOOMERANG_BUILD_ROOT` can override its location. The build script provisions a stable, self-signed signing identity in the ignored `.build/signing` directory. It does not require an AWS access key or a Keychain password. If the local signing identity changes, macOS may need the app's privacy permissions and Keychain access approved again.
 
-The default model is `gpt-realtime`. You may choose another image-capable, function-calling Realtime model supported by your OpenAI account:
-
-```sh
-defaults write com.boomerang.app openaiModel -string gpt-realtime
-```
-
-Restart the app after changing the model. This is a custom function-tool desktop controller; it does not use the separate Responses API computer tool.
+Use **Model & Usage** to select the model. Both transports use the app's custom function tools for Mac actions.
 
 ## Troubleshooting
 
-If OpenAI rejects the session, read the error in the bar. Check the API project if you see a key, access or billing error. A temporary network failure gets up to three automatic retries. A rejected configuration stops immediately.
+If OpenAI rejects the session, read the error in the bar. Check the API project if you see a key, access or billing error. Live retries a temporary network failure up to three times. A rejected configuration stops immediately.
 
-This optional diagnostic uses the saved key, connects to OpenAI and submits a blank image. It never activates the microphone, captures a screen or runs computer actions. By default, it requests no model reply.
+The optional diagnostic checks model availability with the saved key in Economy mode. In Live mode it opens a session and submits a synthetic blank image. It never activates the microphone, captures a screen or runs computer actions. By default, it requests no model reply.
 
 ```sh
 /Applications/Boomerang.app/Contents/MacOS/Boomerang --check-connection
@@ -109,4 +116,4 @@ The Chrome ZIP is prepared for local loading and a later store upload, not publi
 
 ## Source and license
 
-Derived from [Spacedive by abuzar0013](https://github.com/abuzar0013/spacedive), under the MIT license, preserved in `LICENSE`. This fork replaces the Gemini transport with OpenAI Realtime, introduces the Boomerang brand, and adds the Chrome companion and local bridge. It is independent of OpenAI, Google and the original project. Source is available at [amarjitprasad8102/boomerang](https://github.com/amarjitprasad8102/boomerang).
+Derived from [Spacedive by abuzar0013](https://github.com/abuzar0013/spacedive), under the MIT license, preserved in `LICENSE`. This fork uses OpenAI Responses and Realtime, introduces the Boomerang brand, and adds the Chrome companion and local bridge. It is independent of OpenAI, Google and the original project. Source is available at [amarjitprasad8102/boomerang](https://github.com/amarjitprasad8102/boomerang).

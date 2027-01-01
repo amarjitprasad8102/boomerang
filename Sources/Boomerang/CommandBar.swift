@@ -190,7 +190,10 @@ struct CommandBarView: View {
             } else {
                 AnimatedWaveform().frame(width: 27, height: 22)
             }
-            Text(activeLabel).font(.system(size: 13, weight: .semibold))
+            Text(activeLabel).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+            if agent.isOnCall {
+                Text(agent.economy ? "Economy" : "Live").font(.system(size: 10, weight: .medium)).foregroundStyle(.white.opacity(0.7))
+            }
             Spacer(minLength: 4)
             if agent.isOnCall {
                 SessionCostButton(meter: agent.usage, open: showUsage)
@@ -201,6 +204,10 @@ struct CommandBarView: View {
     }
 
     @ViewBuilder private var conversation: some View {
+        if let message = agent.voiceNotice {
+            Text(message).font(.system(size: 11)).foregroundStyle(Brand.cyan)
+                .fixedSize(horizontal: false, vertical: true)
+        }
         if !agent.userText.isEmpty {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text("YOU").font(.system(size: 10, weight: .bold)).foregroundStyle(Brand.cyan)

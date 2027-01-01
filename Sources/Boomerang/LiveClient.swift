@@ -33,7 +33,7 @@ struct LiveFailure: Error {
     var message: String {
         switch kind {
         case .invalidKey: return "OpenAI rejected the saved key. Check your OpenAI API key in Boomerang."
-        case .access: return "This key or project can’t use the selected Realtime model. Check model access in OpenAI Platform."
+        case .access: return "This key or project can’t use the selected model. Check model access in OpenAI Platform."
         case .billing: return "OpenAI reported a quota or billing limit. Check the API project’s balance and spending limits."
         case .invalidRequest:
             let field = parameter.isEmpty ? "the request" : parameter
@@ -113,7 +113,12 @@ struct Exchange {
 /// One WebSocket connection to the OpenAI Realtime API. Make a new one to reconnect.
 /// Everything, callbacks included, runs on the main queue.
 final class LiveClient: NSObject {
-    static var model: String { UserDefaults.standard.string(forKey: "openaiModel") ?? "gpt-realtime" }
+    static var model: String { AssistantModel.selected() }
+    private let socketModel: String
+    init(selectedModel: String = AssistantModel.liveMini) {
+        socketModel = selectedModel
+        super.init()
+    }
     static let transcriptionModel = "gpt-4o-mini-transcribe"
     var onUsage: ((UsageEvent) -> Void)?
     private var usageFeed = UsageFeed()
@@ -132,7 +137,7 @@ final class LiveClient: NSObject {
 
     func connect(apiKey: String, tools: [[String: Any]], resumeHandle: String?) {
         var url = URLComponents(string: "wss://api.openai.com/v1/realtime")!
-        url.queryItems = [URLQueryItem(name: "model", value: Self.model)]
+        url.queryItems = [URLQueryItem(name: "model", value: socketModel)]
         var request = URLRequest(url: url.url!)
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         let session = URLSession(configuration: .ephemeral, delegate: nil, delegateQueue: .main)
@@ -280,8 +285,16 @@ final class LiveClient: NSObject {
     }
     func handle(_ message: [String:Any]) {
         guard !finished else { return }
-        if let onUsage, let event = usageFeed.observe(message) { onUsage(event) }
         let type = message["type"] as? String ?? ""
+        // Apply the same deduplication to action dispatch as to billing. A repeated
+        // completion must not clear a newer request or replay an earlier click.
+        let event = usageFeed.observe(message)
+        if type == "response.done", event == nil { return }
+        if let event {
+            if type == "response.done" { responseActive = false }
+            onUsage?(event)
+            guard !finished else { return }
+        }
         if ["conversation.item.added", "conversation.item.created", "conversation.item.done"].contains(type),
            let item = message["item"] as? [String: Any], let id = item["id"] as? String {
             onItemAccepted?(id)
@@ -349,7 +362,8 @@ final class LiveClient: NSObject {
         }
     }
     static func checkKey(_ key: String) async -> String? {
-        var request = URLRequest(url:URL(string:"https://api.openai.com/v1/models/\(model)")!)
+        let baseURL = URL(string: "https://api.openai.com/v1/models")!
+        var request = URLRequest(url: baseURL.appendingPathComponent(model))
         request.setValue("Bearer \(key)",forHTTPHeaderField:"Authorization"); request.timeoutInterval = 15
         do {
             let (data,response) = try await URLSession.shared.data(for:request)

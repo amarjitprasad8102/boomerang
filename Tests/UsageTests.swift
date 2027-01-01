@@ -14,7 +14,7 @@ import Testing
         let meter = UsageMeter(defaults: defaults)
         meter.begin(model: "gpt-realtime")
         let client = LiveClient()
-        client.onUsage = { event in MainActor.assumeIsolated { meter.receive(event) } }
+        client.onUsage = { event in MainActor.assumeIsolated { _ = meter.receive(event) } }
         check(meter, client, defaults)
     }
 

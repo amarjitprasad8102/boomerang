@@ -41,6 +41,8 @@ struct SessionCostButton: View {
 private extension UsageCategory {
     var title: String {
         switch self {
+        case .combinedInput: return "Text & screenshots"
+        case .writes: return "Cache writes"
         case .text: return "Text input"
         case .image: return "Screenshots"
         case .audio: return "Voice input"
@@ -52,6 +54,8 @@ private extension UsageCategory {
     }
     var color: Color {
         switch self {
+        case .combinedInput: return Brand.blue
+        case .writes: return .indigo
         case .text: return Brand.blue
         case .image: return .indigo
         case .audio: return .teal
@@ -63,6 +67,21 @@ private extension UsageCategory {
     }
 }
 
+struct AssistantModePicker: View {
+    @Binding var selection: String
+
+    var body: some View {
+        Picker("Assistant mode", selection: $selection) {
+            Text("Economy · GPT-6 Luna").tag(AssistantModel.economy)
+            Text("Live · Realtime 2.1 mini").tag(AssistantModel.liveMini)
+            Text("Live · Original Realtime").tag(AssistantModel.original)
+            if !AssistantModel.choices.contains(selection) { Text(selection).tag(selection) }
+        }
+        .pickerStyle(.menu).controlSize(.regular).fixedSize()
+            .labelsHidden()
+    }
+}
+
 struct ModelUsageView: View {
     private enum Period { case session, today, month }
     @ObservedObject var meter: UsageMeter
@@ -70,8 +89,21 @@ struct ModelUsageView: View {
     @State private var period: Period = .session
     @State var showPrices = false
 
+    @AppStorage("openaiModel") private var selected = AssistantModel.economy
+    @AppStorage(UsageMeter.limitKey) private var limit = UsageMeter.defaultLimit
     private var model: String {
-        meter.reportedModel ?? meter.requestedModel ?? LiveClient.model
+        if !connected && (showPrices || meter.requestedModel == nil) { return selected }
+        return meter.reportedModel ?? meter.requestedModel ?? selected
+    }
+    private var economy: Bool { model == AssistantModel.economy }
+    private var showingSession: Bool { connected || (!showPrices && meter.requestedModel != nil) }
+    private var categories: [UsageCategory] {
+        UsageCategory.allCases.filter {
+            if totals.amounts[$0] != nil { return true }
+            if $0 == .unpriced { return false }
+            if economy { return [.combinedInput, .cached, .output].contains($0) }
+            return ![.combinedInput, .writes].contains($0)
+        }
     }
     private var transcriber: String { meter.reportedTranscription ?? LiveClient.transcriptionModel }
     private var totals: UsageTotals {
@@ -84,6 +116,7 @@ struct ModelUsageView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            preferences
             modelInfo
             if showPrices {
                 rates
@@ -96,7 +129,7 @@ struct ModelUsageView: View {
                 .pickerStyle(.segmented)
                 .controlSize(.regular)
                 .frame(maxWidth: .infinity)
-                TimelineView(.everyMinute) { _ in
+                TimelineView(.periodic(from: .now, by: 5)) { _ in
                     breakdown(totals)
                 }
             }
@@ -116,31 +149,66 @@ struct ModelUsageView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private var preferences: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Mode").fontWeight(.medium)
+                Spacer()
+                AssistantModePicker(selection: $selected)
+                    .disabled(connected)
+            }
+            Text(connected ? "Disconnect before changing mode or limit." :
+                (selected == AssistantModel.economy ? "On-device voice. Screenshots only for tasks." : "Live mic audio and 10-second screenshots go to OpenAI."))
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Divider()
+            HStack {
+                Text("Monthly limit").fontWeight(.medium)
+                Spacer()
+                Text(UsageDisplay.cost(meter.month) + (meter.month.incomplete ? " partial" : " used")).monospacedDigit().foregroundStyle(.secondary)
+                Picker("Monthly limit", selection: $limit) {
+                    ForEach(UsageMeter.limits, id: \.self) { n in
+                        Text(n == 0 ? "Off" : "$\(n)").tag(n)
+                    }
+                }
+                .pickerStyle(.menu).controlSize(.regular).fixedSize().labelsHidden().disabled(connected)
+            }
+            if limit > 0 {
+                ProgressView(value: min(1, Double(meter.month.nanoUSD) / (Double(limit) * 1e9)))
+                    .tint(Brand.blue)
+                Text("Estimated on this Mac each calendar month. Charges can exceed the limit before usage arrives.")
+                    .font(.system(size: 10)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .font(.system(size: 12))
+        .padding(11)
+        .background(RoundedRectangle(cornerRadius: 14).fill(.primary.opacity(0.055)))
+    }
+
     private var modelInfo: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
-                HStack(spacing: 5) { Image(systemName: "cpu").foregroundStyle(Brand.blue); Text("Realtime model") }
+                Text(!showingSession ? "Selected model" : (connected ? "Session model" : "Last session"))
                     .font(.system(size: 12, weight: .medium))
                 Spacer()
-                Text(meter.reportedModel == nil ? "Configured" : (connected ? "Reported by OpenAI" : "Last reported"))
+                Text(meter.reportedModel != nil && showingSession ? "Reported by OpenAI" : "Configured")
                     .font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
             }
             Text(verbatim: model)
                 .font(.system(size: 14, weight: .semibold, design: .monospaced))
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-            if let requested = meter.requestedModel, requested != model {
+            if showingSession, let requested = meter.requestedModel, requested != model {
                 Text("Requested \(requested)").font(.system(size: 11)).foregroundStyle(.secondary)
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(meter.reportedTranscription == nil ? "Transcription preset" : "Transcription").foregroundStyle(.secondary)
+                Text("Transcription").foregroundStyle(.secondary)
                 Spacer(minLength: 0)
-                Text(verbatim: transcriber).fontDesign(.monospaced).textSelection(.enabled)
+                Text(verbatim: economy ? "On this Mac" : (showingSession ? transcriber : LiveClient.transcriptionModel))
+                    .fontDesign(.monospaced).textSelection(.enabled)
                     .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
             }
             .font(.system(size: 11))
-            if !connected, let requested = meter.requestedModel, requested != LiveClient.model {
-                Text("Next session  \(LiveClient.model)").font(.system(size: 11)).foregroundStyle(.secondary)
-            }
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
         .background(RoundedRectangle(cornerRadius: 14).fill(.primary.opacity(0.055)))
@@ -172,7 +240,7 @@ struct ModelUsageView: View {
             }
             GeometryReader { proxy in
                 HStack(spacing: 0) {
-                    ForEach(UsageCategory.allCases, id: \.self) { category in
+                    ForEach(categories, id: \.self) { category in
                         if let cost = value.amounts[category]?.nanoUSD, cost > 0 {
                             category.color.frame(width: proxy.size.width * CGFloat(cost) / CGFloat(max(value.nanoUSD, 1)))
                         }
@@ -187,7 +255,7 @@ struct ModelUsageView: View {
                     Text("Est. USD").gridColumnAlignment(.trailing)
                 }
                 .font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-                ForEach(UsageCategory.allCases, id: \.self) { category in
+                ForEach(categories, id: \.self) { category in
                     if category != .unpriced || value.amounts[category] != nil {
                         let amount = value.amounts[category] ?? UsageAmount()
                         GridRow {
@@ -203,6 +271,17 @@ struct ModelUsageView: View {
                 }
             }
             .font(.system(size: 12)).monospacedDigit()
+            if period == .session, let seconds = meter.sessionSeconds, seconds >= 1 {
+                HStack {
+                    Text("Connected")
+                    Spacer()
+                    Text("\(Int(seconds) / 60)m \(Int(seconds) % 60)s")
+                    if !value.incomplete && seconds >= 30 {
+                        Text("·  \(UsageDisplay.dollars(Int64(Double(value.nanoUSD) * 3600 / seconds)))/h")
+                    }
+                }
+                .font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit()
+            }
             Divider()
             HStack(spacing: 4) {
                 Text(value.responses == 1 ? "1 response" : "\(value.responses) responses")
@@ -227,7 +306,13 @@ struct ModelUsageView: View {
                     Text("Per $1").gridColumnAlignment(.trailing)
                 }
                 .foregroundStyle(.secondary)
-                if let rates = TokenRates.realtime(model) {
+                if economy {
+                    rate("Text & image input", 100)
+                    rate("Cached input", 10)
+                    rate("Cache write · 30 min", 125)
+                    rate("Cache write · 12 hr", 250)
+                    rate("Output", 500)
+                } else if let rates = TokenRates.realtime(model) {
                     rate("Text input", rates.text)
                     rate("Image input", rates.image)
                     rate("Audio input", rates.audio)
@@ -238,7 +323,9 @@ struct ModelUsageView: View {
                 } else {
                     Text("Realtime rate unavailable").gridCellColumns(3)
                 }
-                if let rates = TokenRates.transcription(transcriber) {
+                if economy {
+                    Text("Standard short context rates").gridCellColumns(3)
+                } else if let rates = TokenRates.transcription(showingSession ? transcriber : LiveClient.transcriptionModel) {
                     rate("Transcription · audio", rates.audio)
                     rate("Transcription · text", rates.text)
                     rate("Transcription · output", rates.output)

@@ -9,7 +9,7 @@ type Download = { id: number; owner_id: string; artifact: string; created_at: st
 type Mode = 'signin' | 'signup';
 
 const artifact = 'Boomerang-Mac.zip';
-const release = '0.1.3';
+const release = '0.1.4';
 
 function errorText(error: unknown): string {
   const e = error as { code?: string; message?: string; retryAfter?: number };
@@ -156,7 +156,7 @@ function App() {
     finally { setBusy(false); }
   }
 
-  async function downloadApp(file = artifact, eventName = 'macos-preview-0.1.3') {
+  async function downloadApp(file = artifact, eventName = 'macos-preview-0.1.4') {
     if (backend && account) {
       const { error } = await backend.from('download_events').insert({ artifact: eventName });
       if (error) setMessage(`Download logging failed: ${errorText(error)}`);
@@ -233,7 +233,7 @@ function App() {
         <div className="feature-grid"><Feature number="01" title="A glance, when you need it" body="Boomerang can understand a screenshot during an active session, so you can ask about the work already on your screen." icon="◉" /><Feature number="02" title="Speak or type, get text back" body="Talk to Boomerang or use the compact bar for follow-ups. Replies stay on screen, and Function dictation inserts text at your cursor." icon="〰" /><Feature number="03" title="See what needs your attention" body="Animated marks point to visible controls when Boomerang needs you to take a step. Two Escape presses stop it and return you to the app." icon="↗" /></div>
       </section>
 
-      <section className="privacy-section" id="privacy"><div className="privacy-symbol">✳</div><div><div className="section-kicker">YOUR SCREEN IS YOURS</div><h2>Private by default.<br /><em>Clear about what moves.</em></h2></div><div className="privacy-body"><p>The Mac app sends screenshots and voice input to OpenAI only while an assistant session is active. Replies are text-only. Your OpenAI API key stays in the Mac Keychain. The account website stores account profile and download-event data. It never receives screenshots, audio, prompts, tasks, or API keys.</p><a href="/privacy.html">Read the privacy details <span>↗</span></a></div></section>
+      <section className="privacy-section" id="privacy"><div className="privacy-symbol">✳</div><div><div className="section-kicker">YOUR SCREEN IS YOURS</div><h2>Private by default.<br /><em>Clear about what moves.</em></h2></div><div className="privacy-body"><p>Economy transcribes speech on your Mac and sends text and task screenshots to OpenAI. Live mode sends microphone audio when enabled and screen updates every 10 seconds. Replies are text-only. Your OpenAI API key stays in the Mac Keychain. The account website stores account profile and download-event data. It never receives screenshots, audio, prompts, tasks, or API keys.</p><a href="/privacy.html">Read the privacy details <span>↗</span></a></div></section>
 
       <section className="download-section" id="download"><div className="download-panel"><div className="download-icon"><img src="/boomerang-icon.png" alt="" /></div><div><div className="section-kicker">BOOMERANG FOR MAC</div><h2>Ready when you are.</h2><p>macOS 14 or later · Version {release} · Open-source developer preview</p></div><button className="button button-light" onClick={() => void downloadApp()}>Download for Mac <span>↓</span></button></div><p className="download-disclaimer">This preview is locally code-signed for development and is not notarized by Apple. macOS may block it on other Macs. A Developer ID signature and notarization are required for a frictionless public release. The Chrome companion ZIP is available after signing in, and is prepared for local loading and a later Chrome Web Store submission.</p></section>
     </main>

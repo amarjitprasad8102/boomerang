@@ -118,7 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Finish setup whenever Boomerang opens. Start a billed AI session only after explicit activation.
     private func begin(startAI: Bool = false, typed: Bool = false) {
         guard Settings.apiKey != nil else { return askForKey() }
-        guard Permissions.allGranted else { return askForPermissions() }
+        guard Permissions.canControl, (!startAI || typed || Permissions.microphone) else { return askForPermissions() }
         setup.close()
         functionKeys?.install()
         dictation.cancel()
@@ -157,7 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func toggleBar() {
         guard !bar.isOpen else { return bar.close() }
-        guard Settings.apiKey != nil, Permissions.allGranted else { return begin() }
+        guard Settings.apiKey != nil, Permissions.canControl else { return begin() }
         panel.close()
         agent.pauseForTyping()
         showCompactBar(focusSearch: true)
@@ -221,7 +221,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                  else { self.toggleBar() }
                              },
                              showUsage: usage,
-                             panelHeight: min(586, max(280, (button.window?.screen?.visibleFrame.height ?? 640) - 54))),
+                             panelHeight: min(772, max(280, (button.window?.screen?.visibleFrame.height ?? 640) - 54))),
                    below: button, onDismiss: returnToBar)
     }
 

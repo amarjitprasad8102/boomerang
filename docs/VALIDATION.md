@@ -1,4 +1,14 @@
-# Boomerang 0.1.3 validation · build 8
+# Boomerang 0.1.4 validation · build 9
+
+- All 83 Swift tests passed in the full local run, including local screen capture, display sampling and Accessibility. The release check in `bash scripts/test.sh` passed its 62-test subset.
+- Offline Responses fixtures covered the endpoint, function declarations, most recent screenshot, tool results, interrupted requests, malformed actions, error handling, diagnostic restrictions and the 12-action pause. Local speech fixtures covered on-device configuration, utterance handling, cancellation and duplicate suppression.
+- Usage checks covered separate cache read and write rates, the long-context threshold, an upgrade from a ledger without elapsed time, month rollover, stopping at the configured limit, unpriced responses and duplicate Realtime completions.
+- Rendered the setup pages, model picker, session details, partial reports and rate table using local SwiftUI previews and synthetic usage. Checked light and dark appearances.
+- Five Chrome tests passed with `npm test`. The portal production build passed with `cd portal && npm test`. Its download matches the archive verified below.
+- The installed Apple Silicon app and a clean extraction of the ZIP passed strict signature checks. The contents matched, the app launched, and the development signing identity was unchanged from 0.1.3. No permission reset was performed.
+- Live availability, voice accuracy, computer tasks and actual API spend on the new models remain unverified. No billable reply was requested during these checks. The monthly guard uses local estimates and cannot guarantee a billing ceiling. This developer preview is locally signed and has not been notarized.
+
+## Boomerang 0.1.3 validation · build 8
 
 - 61 offline Swift tests passed. The 13 new usage tests cover model IDs, costs by input type, cached tokens, transcription, duplicate reports, incomplete reports, very small amounts, saved totals and calendar boundaries.
 - The usage tab and rate table were rendered locally in a SwiftUI test harness with simulated data. The test exercised light and dark appearance, empty and populated totals, long model IDs and partial totals. No paid OpenAI requests were made to test the new meter.
